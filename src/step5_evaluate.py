@@ -21,15 +21,30 @@ import numpy as np
 import pandas as pd
 import timm
 import torch
+from PIL import Image
 
-from config import LABELS_CSV, MODELS_DIR, RESULTS_DIR, VAL_DIR
+from config import LABELS_CSV, MODELS_DIR, RESULTS_DIR, VAL_CROP_DIR, VAL_DIR
 from data import SCALE, eval_transform, load_photo
 
 # ---------- Settings ----------
-RUN_NAME = "resnet18_v4"       # which saved model to evaluate (models/<RUN_NAME>.pt)
+RUN_NAME = "resnet18_v5"       # which saved model to evaluate (models/<RUN_NAME>.pt)
+USE_CROPS = True               # must match how the model was trained (v1-v4: False)
 MODEL_NAME = "resnet18"
-SPLIT_AT_G = 250               # our training photos only go up to ~250 g (+ full)
+SPLIT_AT_G = 250               # old two-group split, kept so the log stays comparable with v1-v3
+
+# Three ranges for a clearer picture (only for reporting, the model is not affected):
+#   0-250 g   : low weights, covered since v1
+#   251-520 g : covered since v2 (more levels)
+#   > 520 g   : still missing for bottles A, B, C (apart from "full")
+RANGES = [(0, 250, "0-250 g"), (251, 520, "251-520 g"), (521, 100_000, "> 520 g")]
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def load_val(filename):
+    """Validation photo prepared like the training images (crop or whole photo)."""
+    if USE_CROPS:
+        return Image.open(VAL_CROP_DIR / filename).convert("RGB")
+    return load_photo(VAL_DIR / filename)
 
 
 def mae(errors):
@@ -52,12 +67,14 @@ def main():
     preds = []
     with torch.no_grad():
         for f in val["filename"]:
-            img = load_photo(VAL_DIR / f)              # upright + max 512 px (like the cache)
+            img = load_val(f)                          # crop, or upright photo max 512 px
             x = eval_transform(img).unsqueeze(0)       # (3,384,288) -> (1,3,384,288): a batch of 1
             preds.append(max(model(x.to(DEVICE)).item() * SCALE, 0.0))
     val["pred_g"] = preds
     val["error_g"] = (val["pred_g"] - val["water_g"]).abs()
-    val["range"] = np.where(val["water_g"] <= SPLIT_AT_G, f"<= {SPLIT_AT_G} g", f"> {SPLIT_AT_G} g")
+    val["range"] = ""
+    for lo_g, hi_g, name in RANGES:
+        val.loc[val["water_g"].between(lo_g, hi_g), "range"] = name
     val.to_csv(RESULTS_DIR / f"step5_validation_{RUN_NAME}.csv", index=False)
 
     # ---------- 4 + 5. Results and baselines ----------
@@ -75,6 +92,32 @@ def main():
     for name, a, l, h in rows:
         print(f"  {name:32s} {a:7.1f}g {l:7.1f}g {h:7.1f}g")
 
+    print("\nBy range (MAE):")
+    print(f"  {'range':10s} {'photos':>6s} {'model':>8s} {'mean guess':>11s}")
+    mean_guess = train["water_g"].mean()
+    for _, _, name in RANGES:
+        g = val[val["range"] == name]
+        print(f"  {name:10s} {len(g):6d} {g['error_g'].mean():7.1f}g "
+              f"{(g['water_g'] - mean_guess).abs().mean():10.1f}g")
+
+    near_empty = val["water_g"] < 100
+    print("\nNear-empty vs rest (MAE):")
+    print(f"  below 100 g   ({near_empty.sum():2d} photos): {val.loc[near_empty, 'error_g'].mean():6.1f} g")
+    print(f"  100 g and more ({(~near_empty).sum():2d} photos): {val.loc[~near_empty, 'error_g'].mean():6.1f} g")
+
+    print("\nTolerance accuracy (share of photos predicted within ...):")
+    summary = {"run": RUN_NAME, "mae_all": round(val["error_g"].mean(), 1),
+               "mae_below_100g": round(val.loc[near_empty, "error_g"].mean(), 1),
+               "mae_100g_plus": round(val.loc[~near_empty, "error_g"].mean(), 1)}
+    for tol in (25, 50, 100):
+        share = (val["error_g"] <= tol).mean() * 100
+        summary[f"within_{tol}g_pct"] = round(share, 1)
+        print(f"  +/- {tol:3d} g : {share:5.1f} %")
+    share = (val["error_g"] <= 0.2 * val["water_g"].clip(lower=1)).mean() * 100
+    summary["within_20pct_pct"] = round(share, 1)
+    print(f"  +/- 20 %  : {share:5.1f} %")
+    pd.DataFrame([summary]).to_csv(RESULTS_DIR / f"step5_summary_{RUN_NAME}.csv", index=False)
+
     print("\nEvery photo (sorted by true weight):")
     print(f"  {'file':>8s} {'true':>6s} {'pred':>7s} {'error':>7s}")
     for _, r in val.sort_values("water_g").iterrows():
@@ -82,11 +125,13 @@ def main():
 
     # ---------- 6a. Scatter plot ----------
     plt.figure(figsize=(6.5, 6.5))
-    for rng, g in val.groupby("range"):
-        plt.scatter(g["water_g"], g["pred_g"], s=35, alpha=0.75, label=rng)
+    for _, _, name in RANGES:
+        g = val[val["range"] == name]
+        plt.scatter(g["water_g"], g["pred_g"], s=35, alpha=0.75, label=name)
     top = max(val["water_g"].max(), val["pred_g"].max()) * 1.05
     plt.plot([0, top], [0, top], "k--", lw=1, label="perfect prediction")
-    plt.axvline(SPLIT_AT_G, color="red", ls=":", lw=1)
+    for border in (250, 520):
+        plt.axvline(border, color="red", ls=":", lw=1)
     plt.xlabel("true water (g)")
     plt.ylabel("predicted water (g)")
     plt.title(f"Validation (professor's photos): {RUN_NAME}")
@@ -102,7 +147,7 @@ def main():
     plt.figure(figsize=(12, 8))
     for k, (_, r) in enumerate(picks.iterrows(), start=1):
         plt.subplot(2, 4, k)
-        plt.imshow(load_photo(VAL_DIR / r["filename"]))
+        plt.imshow(load_val(r["filename"]))
         tag = "BEST" if k <= 4 else "WORST"
         plt.title(f"{tag}: true {r['water_g']} g\npred {r['pred_g']:.0f} g", fontsize=10)
         plt.axis("off")

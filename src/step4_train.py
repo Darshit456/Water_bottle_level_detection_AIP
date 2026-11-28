@@ -31,16 +31,18 @@ import torch.nn.functional as F
 from PIL import Image
 from torch.utils.data import DataLoader
 
-from config import CACHE_DIR, LABELS_CSV, MODELS_DIR, RESULTS_DIR
+from config import CACHE_DIR, CROP_DIR, LABELS_CSV, MODELS_DIR, RESULTS_DIR
 from data import IMG_HEIGHT, IMG_WIDTH, SCALE, BottleDataset, eval_transform, train_transform
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v4"       # name for the saved model and the log
+RUN_NAME = "resnet18_v5"       # name for the saved model, plots and log (must be NEW)
 MODEL_NAME = "resnet18"
 EPOCHS = 30                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
 LEARNING_RATE = 1e-4           # how big each weight change is (0.0001)
 SEED = 42                      # same seed -> (almost) same result every run
+USE_CROPS = True               # True: bottle crops from step 7, False: whole photos (v1-v4)
+IMAGE_DIR = CROP_DIR if USE_CROPS else CACHE_DIR
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -91,7 +93,7 @@ def plot_learning_curve(history, baseline):
     plt.legend()
     plt.grid(alpha=0.3)
     plt.tight_layout()
-    plt.savefig(RESULTS_DIR / "step4_learning_curve.png", dpi=120)
+    plt.savefig(RESULTS_DIR / f"step4_learning_curve_{RUN_NAME}.png", dpi=120)
     plt.close()
 
 
@@ -107,7 +109,7 @@ def plot_scatter(test_df):
     plt.legend()
     plt.grid(alpha=0.3)
     plt.tight_layout()
-    plt.savefig(RESULTS_DIR / "step4_test_scatter.png", dpi=120)
+    plt.savefig(RESULTS_DIR / f"step4_test_scatter_{RUN_NAME}.png", dpi=120)
     plt.close()
 
 
@@ -116,12 +118,12 @@ def plot_examples(test_df):
     plt.figure(figsize=(12, 8))
     for k, (_, row) in enumerate(sample.iterrows(), start=1):
         plt.subplot(2, 4, k)
-        plt.imshow(Image.open(CACHE_DIR / row["filename"]))
+        plt.imshow(Image.open(IMAGE_DIR / row["filename"]))
         plt.title(f"Bottle {row['bottle_id']}\ntrue {row['water_g']} g | "
                   f"pred {row['pred_g']:.0f} g", fontsize=10)
         plt.axis("off")
     plt.tight_layout()
-    plt.savefig(RESULTS_DIR / "step4_test_examples.png", dpi=110)
+    plt.savefig(RESULTS_DIR / f"step4_test_examples_{RUN_NAME}.png", dpi=110)
     plt.close()
 
 
@@ -138,19 +140,31 @@ def log_experiment(row):
 
 
 def main():
+    # Safety check: never overwrite a model that already exists
+    if (MODELS_DIR / f"{RUN_NAME}.pt").exists():
+        print(f"STOP: models/{RUN_NAME}.pt already exists.")
+        print("Change RUN_NAME at the top of this file (e.g. the next version number) and run again.")
+        return
+
     set_seed(SEED)
     MODELS_DIR.mkdir(exist_ok=True)
     RESULTS_DIR.mkdir(exist_ok=True)
 
     # ---------- Data ----------
     df = pd.read_csv(LABELS_CSV)
+    if USE_CROPS:
+        # leave out photos where YOLO found no bottle (they are whole photos, not crops)
+        log = pd.read_csv(RESULTS_DIR / "step7_crop_log_train.csv")
+        no_bottle = set(log.loc[log["fallback"], "filename"])
+        df = df[~df["filename"].isin(no_bottle)]
+        print(f"Using crops from {CROP_DIR} ({len(no_bottle)} photos without a detected bottle left out)")
     train_df = df[df["split"] == "train"].reset_index(drop=True)
     test_df = df[df["split"] == "test"].reset_index(drop=True)
 
-    train_loader = DataLoader(BottleDataset(train_df, train_transform),
+    train_loader = DataLoader(BottleDataset(train_df, train_transform, IMAGE_DIR),
                               batch_size=BATCH_SIZE, shuffle=True, num_workers=0,
                               generator=torch.Generator().manual_seed(SEED))
-    test_loader = DataLoader(BottleDataset(test_df, eval_transform),
+    test_loader = DataLoader(BottleDataset(test_df, eval_transform, IMAGE_DIR),
                              batch_size=BATCH_SIZE, shuffle=False, num_workers=0)
 
     baseline = np.abs(test_df["water_g"] - train_df["water_g"].mean()).mean()
@@ -189,7 +203,7 @@ def main():
     model.load_state_dict(torch.load(best_path, map_location=DEVICE))
     test_df["pred_g"] = predict(model, test_loader)
     test_df["error_g"] = (test_df["pred_g"] - test_df["water_g"]).abs()
-    test_df.to_csv(RESULTS_DIR / "step4_test_predictions.csv", index=False)
+    test_df.to_csv(RESULTS_DIR / f"step4_test_predictions_{RUN_NAME}.csv", index=False)
 
     print(f"\nBest epoch: {best_epoch}")
     print(f"  Baseline  : test MAE {baseline:6.1f} g")
@@ -204,7 +218,8 @@ def main():
     plot_examples(test_df)
     log_experiment({
         "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "run": RUN_NAME, "model": MODEL_NAME, "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}",
+        "run": RUN_NAME, "model": MODEL_NAME + (" (crops)" if USE_CROPS else ""),
+        "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}",
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "train_photos": len(train_df), "test_photos": len(test_df),
         "baseline_mae": round(baseline, 1), "best_epoch": best_epoch,
@@ -212,7 +227,8 @@ def main():
     })
 
     print(f"\nModel saved : {best_path}")
-    print("Plots       : results/step4_learning_curve.png, step4_test_scatter.png, step4_test_examples.png")
+    print(f"Plots       : results/step4_learning_curve_{RUN_NAME}.png, step4_test_scatter_{RUN_NAME}.png, "
+          f"step4_test_examples_{RUN_NAME}.png")
     print("Log         : results/experiments.csv (one new row)")
 
 

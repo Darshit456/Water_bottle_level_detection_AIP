@@ -28,11 +28,12 @@ from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.image import show_cam_on_image
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 
-from config import CACHE_DIR, LABELS_CSV, MODELS_DIR, RESULTS_DIR, VAL_DIR
+from config import CACHE_DIR, CROP_DIR, LABELS_CSV, MODELS_DIR, RESULTS_DIR, VAL_CROP_DIR, VAL_DIR
 from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, load_photo
 
 # ---------- Settings ----------
-RUN_NAME = "resnet18_v4"       # which saved model to explain
+RUN_NAME = "resnet18_v5"       # which saved model to explain
+USE_CROPS = True               # must match how the model was trained (v1-v4: False)
 MODEL_NAME = "resnet18"
 N_PER_PICTURE = 6
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -81,8 +82,12 @@ def save_grid(items, title, filename):
 
 # ---------- Validation photos: best and worst ----------
 val = pd.read_csv(RESULTS_DIR / f"step5_validation_{RUN_NAME}.csv").sort_values("error_g")
-best = [(load_photo(VAL_DIR / r.filename), r.water_g) for r in val.head(N_PER_PICTURE).itertuples()]
-worst = [(load_photo(VAL_DIR / r.filename), r.water_g) for r in val.tail(N_PER_PICTURE).itertuples()]
+def load_val(f):
+    return Image.open(VAL_CROP_DIR / f).convert("RGB") if USE_CROPS else load_photo(VAL_DIR / f)
+
+
+best = [(load_val(r.filename), r.water_g) for r in val.head(N_PER_PICTURE).itertuples()]
+worst = [(load_val(r.filename), r.water_g) for r in val.tail(N_PER_PICTURE).itertuples()]
 save_grid(best, f"{RUN_NAME}: BEST validation predictions (red = pushed prediction up)",
           f"step6_gradcam_best_{RUN_NAME}.png")
 save_grid(worst, f"{RUN_NAME}: WORST validation predictions (red = pushed prediction up)",
@@ -91,6 +96,7 @@ save_grid(worst, f"{RUN_NAME}: WORST validation predictions (red = pushed predic
 # ---------- Our own test photos (one or two per bottle) ----------
 test = pd.read_csv(LABELS_CSV).query("split == 'test'")
 sample = test.groupby("bottle_id").sample(2, random_state=1).head(N_PER_PICTURE)
-ours = [(Image.open(CACHE_DIR / r.filename).convert("RGB"), r.water_g) for r in sample.itertuples()]
+image_dir = CROP_DIR if USE_CROPS else CACHE_DIR
+ours = [(Image.open(image_dir / r.filename).convert("RGB"), r.water_g) for r in sample.itertuples()]
 save_grid(ours, f"{RUN_NAME}: our test photos (red = pushed prediction up)",
           f"step6_gradcam_test_{RUN_NAME}.png")

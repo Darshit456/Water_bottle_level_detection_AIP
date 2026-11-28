@@ -53,19 +53,21 @@ eval_transform = transforms.Compose([
 
 class BottleDataset(Dataset):
     """
+    image_dir: folder to read the images from (whole photos or crops).
     Tells PyTorch two things:
       __len__     -> how many photos there are
       __getitem__ -> photo number i as (image tensor, target)
     """
 
-    def __init__(self, df, transform):
+    def __init__(self, df, transform, image_dir=CACHE_DIR):
         self.files = df["filename"].tolist()
         self.targets = (df["water_g"].values / SCALE).astype("float32")
         self.transform = transform
+        self.image_dir = image_dir          # CACHE_DIR = whole photos, CROP_DIR = crops
 
     def __len__(self):
         return len(self.files)
 
     def __getitem__(self, i):
-        img = Image.open(CACHE_DIR / self.files[i]).convert("RGB")
+        img = Image.open(self.image_dir / self.files[i]).convert("RGB")
         return self.transform(img), torch.tensor(self.targets[i])
