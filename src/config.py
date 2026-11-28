@@ -16,8 +16,11 @@ LABELS_CSV = DATA_DIR / "labels.csv"
 CACHE_DIR = Path(r"D:\AI_Project\Bottle_dataset_cache")
 
 # Professor's validation set: folder with the photos and labels.txt.
-# Set to None to skip validation.
 VAL_DIR = Path(r"D:\AI_Project\validation")
+
+# Step 7: cropped bottles (created by step7_make_crops.py)
+CROP_DIR = Path(r"D:\AI_Project\Bottle_dataset_crops")
+VAL_CROP_DIR = Path(r"D:\AI_Project\validation_crops")
 
 # Outputs inside the project
 MODELS_DIR = PROJECT_DIR / "models"      # ignored by Git
