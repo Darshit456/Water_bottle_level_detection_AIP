@@ -18,6 +18,7 @@ Run from the project folder:
 import random
 import subprocess
 import time
+from pathlib import Path
 from datetime import datetime
 
 import matplotlib
@@ -31,11 +32,12 @@ import torch.nn.functional as F
 from PIL import Image
 from torch.utils.data import DataLoader
 
-from config import CACHE_DIR, CROP_DIR, LABELS_CSV, MODELS_DIR, RESULTS_DIR
+from config import (CACHE_DIR, CROP_DIR, LABELS_CSV, MODELS_DIR, OTHER_CROP_DIR,
+                    OTHER_LABELS_CSV, RESULTS_DIR)
 from data import IMG_HEIGHT, IMG_WIDTH, SCALE, BottleDataset, eval_transform, train_transform
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v5"       # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet18_v6"       # name for the saved model, plots and log (must be NEW)
 MODEL_NAME = "resnet18"
 EPOCHS = 30                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
@@ -43,6 +45,7 @@ LEARNING_RATE = 1e-4           # how big each weight change is (0.0001)
 SEED = 42                      # same seed -> (almost) same result every run
 USE_CROPS = True               # True: bottle crops from step 7, False: whole photos (v1-v4)
 IMAGE_DIR = CROP_DIR if USE_CROPS else CACHE_DIR
+DATA_SOURCE = "other"          # "ours" (v1-v5), "other" (v6: other person's photos), "both" (v7)
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -118,7 +121,7 @@ def plot_examples(test_df):
     plt.figure(figsize=(12, 8))
     for k, (_, row) in enumerate(sample.iterrows(), start=1):
         plt.subplot(2, 4, k)
-        plt.imshow(Image.open(IMAGE_DIR / row["filename"]))
+        plt.imshow(Image.open(Path(row["image_dir"]) / row["filename"]))
         plt.title(f"Bottle {row['bottle_id']}\ntrue {row['water_g']} g | "
                   f"pred {row['pred_g']:.0f} g", fontsize=10)
         plt.axis("off")
@@ -151,13 +154,30 @@ def main():
     RESULTS_DIR.mkdir(exist_ok=True)
 
     # ---------- Data ----------
-    df = pd.read_csv(LABELS_CSV)
-    if USE_CROPS:
-        # leave out photos where YOLO found no bottle (they are whole photos, not crops)
-        log = pd.read_csv(RESULTS_DIR / "step7_crop_log_train.csv")
-        no_bottle = set(log.loc[log["fallback"], "filename"])
-        df = df[~df["filename"].isin(no_bottle)]
-        print(f"Using crops from {CROP_DIR} ({len(no_bottle)} photos without a detected bottle left out)")
+    parts = []
+    if DATA_SOURCE in ("ours", "both"):
+        ours = pd.read_csv(LABELS_CSV)
+        ours["image_dir"] = str(IMAGE_DIR)
+        ours["source"] = "ours"
+        if USE_CROPS:
+            # leave out photos where YOLO found no bottle (they are whole photos, not crops)
+            log = pd.read_csv(RESULTS_DIR / "step7_crop_log_train.csv")
+            ours = ours[~ours["filename"].isin(set(log.loc[log["fallback"], "filename"]))]
+        parts.append(ours)
+    if DATA_SOURCE in ("other", "both"):
+        if not USE_CROPS:
+            raise SystemExit("The other dataset only exists as crops: set USE_CROPS = True")
+        other = pd.read_csv(OTHER_LABELS_CSV)
+        other["image_dir"] = str(OTHER_CROP_DIR)
+        log = pd.read_csv(RESULTS_DIR / "step9_crop_log_other.csv")
+        other = other[~other["filename"].isin(set(log.loc[log["fallback"], "filename"]))]
+        dup = RESULTS_DIR / "step9_validation_duplicates.csv"
+        if dup.exists():   # never train on copies of the professor's validation photos
+            other = other[~other["filename"].isin(set(pd.read_csv(dup)["other_photo"]))]
+        parts.append(other)
+    df = pd.concat(parts, ignore_index=True)
+    print(f"Data source: {DATA_SOURCE} -> " +
+          ", ".join(f"{s}: {n} photos" for s, n in df["source"].value_counts().items()))
     train_df = df[df["split"] == "train"].reset_index(drop=True)
     test_df = df[df["split"] == "test"].reset_index(drop=True)
 
@@ -218,7 +238,7 @@ def main():
     plot_examples(test_df)
     log_experiment({
         "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "run": RUN_NAME, "model": MODEL_NAME + (" (crops)" if USE_CROPS else ""),
+        "run": RUN_NAME, "model": MODEL_NAME + (" (crops)" if USE_CROPS else "") + f" data={DATA_SOURCE}",
         "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}",
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "train_photos": len(train_df), "test_photos": len(test_df),

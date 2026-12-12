@@ -25,3 +25,8 @@ VAL_CROP_DIR = Path(r"D:\AI_Project\validation_crops")
 # Outputs inside the project
 MODELS_DIR = PROJECT_DIR / "models"      # ignored by Git
 RESULTS_DIR = PROJECT_DIR / "results"    # plots and CSVs, small, in Git
+
+# Step 9: second dataset from another person (only read, never changed)
+OTHER_DIR = Path(r"D:\photos")
+OTHER_LABELS_CSV = Path(r"D:\AI_Project\other_dataset\labels_other.csv")
+OTHER_CROP_DIR = Path(r"D:\AI_Project\other_dataset_crops")
