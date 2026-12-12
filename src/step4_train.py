@@ -25,7 +25,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import timm
 import torch
 import torch.nn.functional as F
 from PIL import Image
@@ -33,9 +32,10 @@ from torch.utils.data import DataLoader
 
 from config import CACHE_DIR, CROP_DIR, LABELS_CSV, MODELS_DIR, RESULTS_DIR
 from data import IMG_HEIGHT, IMG_WIDTH, SCALE, BottleDataset, eval_transform, train_transform
+from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v5"       # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet18_v7"       # name for the saved model, plots and log (must be NEW)
 MODEL_NAME = "resnet18"
 EPOCHS = 30                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
@@ -43,6 +43,8 @@ LEARNING_RATE = 1e-4           # how big each weight change is (0.0001)
 SEED = 42                      # same seed -> (almost) same result every run
 USE_CROPS = True               # True: bottle crops from step 7, False: whole photos (v1-v4)
 IMAGE_DIR = CROP_DIR if USE_CROPS else CACHE_DIR
+HEAD_SIZES = [256, 64]         # hidden layers between global pooling and the output; [] = 512 -> 1 (v1-v5)
+DROPOUT = 0.3                  # share of hidden neurons switched off per training step
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -173,7 +175,9 @@ def main():
     print(f"Baseline (always guess {train_df['water_g'].mean():.0f} g): test MAE = {baseline:.1f} g")
 
     # ---------- Model + optimiser ----------
-    model = timm.create_model(MODEL_NAME, pretrained=True, num_classes=1).to(DEVICE)
+    model = build_model(MODEL_NAME, HEAD_SIZES, DROPOUT).to(DEVICE)   # pretrained backbone + head
+    save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT)          # models/<run>.json
+    print(f"Head: {model.fc}")
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
 
     # ---------- Training loop ----------
@@ -220,6 +224,7 @@ def main():
         "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "run": RUN_NAME, "model": MODEL_NAME + (" (crops)" if USE_CROPS else ""),
         "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}",
+        "head": str(HEAD_SIZES), "dropout": DROPOUT,
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "train_photos": len(train_df), "test_photos": len(test_df),
         "baseline_mae": round(baseline, 1), "best_epoch": best_epoch,

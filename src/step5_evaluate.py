@@ -19,15 +19,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import timm
 import torch
 from PIL import Image
 
 from config import LABELS_CSV, MODELS_DIR, RESULTS_DIR, VAL_CROP_DIR, VAL_DIR
 from data import SCALE, eval_transform, load_photo
+from model import load_trained_model
 
 # ---------- Settings ----------
-RUN_NAME = "resnet18_v5"       # which saved model to evaluate (models/<RUN_NAME>.pt)
+RUN_NAME = "resnet18_v7"       # which saved model to evaluate (models/<RUN_NAME>.pt)
 USE_CROPS = True               # must match how the model was trained (v1-v4: False)
 MODEL_NAME = "resnet18"
 SPLIT_AT_G = 250               # old two-group split, kept so the log stays comparable with v1-v3
@@ -55,10 +55,8 @@ def main():
     RESULTS_DIR.mkdir(exist_ok=True)
 
     # ---------- 1. Load the trained model ----------
-    model = timm.create_model(MODEL_NAME, pretrained=False, num_classes=1)  # empty model
-    model.load_state_dict(torch.load(MODELS_DIR / f"{RUN_NAME}.pt", map_location=DEVICE))
-    model = model.to(DEVICE)
-    model.eval()
+    # rebuilds the same architecture (head from models/<run>.json) and loads the weights
+    model = load_trained_model(RUN_NAME, MODEL_NAME, DEVICE)
     print(f"Loaded model: models/{RUN_NAME}.pt  (device: {DEVICE})")
 
     # ---------- 2 + 3. Prepare and predict every validation photo ----------
