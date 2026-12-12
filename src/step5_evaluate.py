@@ -27,7 +27,7 @@ from config import LABELS_CSV, MODELS_DIR, RESULTS_DIR, VAL_CROP_DIR, VAL_DIR
 from data import SCALE, eval_transform, load_photo
 
 # ---------- Settings ----------
-RUN_NAME = "resnet18_v5"       # which saved model to evaluate (models/<RUN_NAME>.pt)
+RUN_NAME = "resnet18_v6"       # which saved model to evaluate (models/<RUN_NAME>.pt)
 USE_CROPS = True               # must match how the model was trained (v1-v4: False)
 MODEL_NAME = "resnet18"
 SPLIT_AT_G = 250               # old two-group split, kept so the log stays comparable with v1-v3
