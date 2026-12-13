@@ -35,9 +35,9 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, BottleDataset, eval_transform, tr
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v7"       # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet18_v8"       # name for the saved model, plots and log (must be NEW)
 MODEL_NAME = "resnet18"
-EPOCHS = 30                    # how many times the model sees all training photos
+EPOCHS = 150                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
 LEARNING_RATE = 1e-4           # how big each weight change is (0.0001)
 SEED = 42                      # same seed -> (almost) same result every run

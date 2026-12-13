@@ -1,0 +1,2 @@
+run,mae_all,mae_below_100g,mae_100g_plus,within_25g_pct,within_50g_pct,within_100g_pct,within_20pct_pct
+resnet18_v8,114.2,241.1,87.3,22.5,35.0,62.5,47.5
