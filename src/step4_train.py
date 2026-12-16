@@ -36,8 +36,8 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v11"      # name for the saved model, plots and log (must be NEW)
-DATA_SOURCE = "other"          # "ours", "other" or "both"
+RUN_NAME = "resnet18_v12"      # name for the saved model, plots and log (must be NEW)
+DATA_SOURCE = "both"          # "ours", "other" or "both"
 MODEL_NAME = "resnet18"
 EPOCHS = 50                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
