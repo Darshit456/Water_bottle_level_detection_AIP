@@ -27,7 +27,7 @@ from data import SCALE, eval_transform, load_photo
 from model import load_trained_model
 
 # ---------- Settings ----------
-RUN_NAME = "resnet18_v8"       # which saved model to evaluate (models/<RUN_NAME>.pt)
+RUN_NAME = "resnet18_v10"       # which saved model to evaluate (models/<RUN_NAME>.pt)
 USE_CROPS = True               # must match how the model was trained (v1-v4: False)
 MODEL_NAME = "resnet18"
 SPLIT_AT_G = 250               # old two-group split, kept so the log stays comparable with v1-v3
