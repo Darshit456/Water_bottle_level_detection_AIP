@@ -19,7 +19,7 @@ This project was created as part of the **AI Project** course at OTH Amberg-Weid
 
 The professor provides a **validation set** (40 photos with the true water weight). The final grade uses a **new, hidden test set** from the professor. He allowed preprocessing and fine-tuning on the validation photos.
 
-**Best result so far:** `resnet18_v12` (our photos + a second dataset) with **76.9 g MAE** on the professor's 40 photos (64 % better than always guessing the average), **82.5 %** of photos within ±100 g, median error 41 g. Honest estimate (average of the last 10 epochs): **84.2 g**.
+**Best result so far:** `resnet18_v13` (our photos + a second dataset, input 512 × 384) with **66.0 g MAE** on the professor's 40 photos (69 % better than always guessing the average), **82.5 %** of photos within ±100 g, median error 36 g, R² 0.83. Honest estimate (average of the last 10 epochs): **69.8 g**.
 
 ---
 
@@ -41,8 +41,9 @@ The professor provides a **validation set** (40 photos with the true water weigh
 | 10 | 🎯 Fine-tuning on the professor's photos (5-fold cross-validation) | ⏸️ Dropped: his photos are now the validation set |
 | 11 | 🧪 Preprocessing (grayscale, CLAHE, horizontal edges) | 🟡 Preview done, training run not done |
 | – | 🔁 New data setup: train on all photos, validate on the professor's photos every epoch | ✅ Done (v10–v12) |
-| – | ➕ Combine both datasets + head | ✅ Done (v12, best result) |
-| – | 🔍 Higher input resolution (512 × 384) | ⚪ Next (v13) |
+| – | ➕ Combine both datasets + head | ✅ Done (v12) |
+| – | 🔍 Higher input resolution (512 × 384) | ✅ Done (v13, best result) |
+| – | 📉 Cosine learning-rate schedule | ⚪ Next (v14) |
 
 ---
 
@@ -104,13 +105,14 @@ All datasets are listed in `DATASETS` in `src/config.py` (photo folder, crop fol
 ## 🧠 Approach
 
 ```
-photo → upright (EXIF) → YOLO11x bottle crop → resize 384×288 → augmentation (train only)
+photo → upright (EXIF) → YOLO11x bottle crop (saved 512×384) → resize 512×384 → augmentation (train only)
       → normalise → ResNet-18 (ImageNet) → head 512→256→64→1 → grams
 ```
 
 - **Bottle crop:** pretrained YOLO11x (COCO class "bottle"), larger margin on top, padding instead of cutting the bottle
 - **Transfer learning:** ResNet-18 pretrained on ImageNet (via `timm`), all layers fine-tuned
 - **Head (v7 onwards):** `Linear 512→256 → ReLU → Dropout 0.3 → Linear 256→64 → ReLU → Dropout 0.3 → Linear 64→1` (147,841 learnable numbers); v1–v6 used a single `Linear 512→1`. ResNet's original 1000-class layer is removed
+- **Input size:** 512 × 384 since v13 (the size the crops are saved at); v1–v12 used 384 × 288. Set in `src/data.py` (`IMG_HEIGHT, IMG_WIDTH`); to re-evaluate an older model, set it back to `384, 288`
 - **Augmentation:** horizontal flip, rotation ±8°, colour jitter (never vertical flip)
 - **Target:** the model predicts **grams directly** (one output = grams ÷ 1000): a **regression** model, no classes and no softmax
 - **Training:** L1 loss (= MAE), AdamW, learning rate 1e-4, batch size 16. v1–v8: 30 epochs (v8: 150), the epoch with the lowest **test** MAE is kept. **Since v10:** 50 epochs, the epoch with the lowest **validation** MAE (professor's photos) is kept
@@ -169,7 +171,8 @@ Each experiment changes **one thing**, so we know what caused the difference.
 | v8 | **Same as v7, trained 150 epochs** | 2294 / 559 | 150 | 135 |
 | v10 | **New data setup:** all our photos for training, professor's photos for validation | 2853 / – | 50 (stopped at 47) | 38 |
 | v11 | Same as v10, but **second dataset only** *(branch)* | 2794 / – | 50 | 35 |
-| **v12** | Same as v10, but **both datasets** *(branch)* | 5647 / – | 50 | 40 |
+| v12 | Same as v10, but **both datasets** | 5647 / – | 50 | 40 |
+| **v13** | Same as v12, but **input 512 × 384** (instead of 384 × 288) | 5647 / – | 50 | 45 |
 
 > An earlier v4 run (before the last data round) was retrained under the same name; in the CSV logs the two v4 rows can be told apart by date and photo counts.
 
@@ -214,9 +217,10 @@ This set never changes, so all runs can be compared directly. Baseline = always 
 | v8 | 184.7 g | 74.3 g | 69.6 g | 114.2 g | 212.5 g | 46 % |
 | v10 | 147.8 g | 92.4 g | 77.4 g | 108.3 g | 212.5 g | 49 % |
 | v11 | **85.7 g** | 116.8 g | 65.1 g | 88.3 g | 212.5 g | 58 % |
-| **v12** | 123.1 g | **44.3 g** | **53.6 g** | **76.9 g** | 212.5 g | **64 %** |
+| v12 | 123.1 g | **44.3 g** | 53.6 g | 76.9 g | 212.5 g | 64 % |
+| **v13** | 96.6 g | 53.1 g | **42.5 g** | **66.0 g** | 212.5 g | **69 %** |
 
-Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g, v11 95.7 g, **v12 84.2 g**.
+Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g, v11 95.7 g, v12 84.2 g, **v13 69.8 g**.
 
 ### Accuracy and "is it still guessing?" (from `compare_runs.py`)
 
@@ -232,9 +236,10 @@ Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g,
 | v8 | 22.5 % | 35 % | 62.5 % | 241 g | 0.54 | 0.66 | 173 g |
 | v10 | 10 % | 35 % | 55 % | 193 g | 0.68 | 0.71 | 130 g |
 | v11 | 20 % | 37.5 % | 57.5 % | 124 g | **0.78** | 0.78 | **72 g** |
-| **v12** | **30 %** | **62.5 %** | **82.5 %** | **110 g** | 0.73 | **0.83** | 108 g |
+| v12 | 30 % | 62.5 % | **82.5 %** | **110 g** | 0.73 | **0.83** | 108 g |
+| **v13** | **32.5 %** | **65 %** | **82.5 %** | 123 g | **0.83** | 0.78 | 94 g |
 
-*v10–v12 R², slope and empty-bottle prediction calculated from the printed predictions; `compare_runs.py` gives the exact values.*
+*v10–v13 R², slope and empty-bottle prediction calculated from the printed predictions; `compare_runs.py` gives the exact values.*
 
 *R²: 1 = perfect, 0 = as good as always guessing the average. Slope: 1 = predictions follow the truth, below 1 = squeezed towards the middle.*
 
@@ -250,6 +255,8 @@ Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g,
 - ✅ **Both datasets together (v12) give the best result:** 76.9 g, **82.5 % within ±100 g**, middle range 44 g. Bootstrap: 99 % vs v10 (mean gain 31 g), 75 % vs v11 (mean gain 11 g, not proven with 40 photos). **More varied data helped more than any change to the model**
 - ❌ **Four near-empty photos still cause 45 % of v12's error** (141 g → 614 g, 137 g → 537 g, 3 g → 283 g, 36 g → 261 g); the other 36 photos have an MAE of about 47 g. All four have busy backgrounds (plants, windows, coloured light) seen through the nearly empty glass. MAE (76.9 g) is much higher than the median error (41 g) because of these few large misses
 - ➖ **Averaging v11 and v12 predictions** gives 75.2 g, almost no gain over v12 alone
+- ✅ **Higher input resolution (v13, 512 × 384) helped:** best epoch 76.9 → 66.0 g, and more importantly the honest last-10 average 84.2 → **69.8 g**, with a much calmer end of training (last 10 epochs between 66 and 73 g instead of 77–91 g). Bootstrap on the best epoch: 78 % probability that v13 is better (mean gain 11 g). Costs about 1.4× the training time (135 s instead of 95 s per epoch)
+- ➖ **But resolution did not fix the near-empty case:** below 100 g stayed at about 120 g. The gain came from heavy bottles (> 520 g: 53.6 → 42.5 g) and two problem photos (3 g: 283 → 24 g, 141 g: 614 → 270 g). Three photos fail in almost every model: 36 g (large label), 137 g (plant behind the bottle) and 90 g (blue light)
 - ✅ **The YOLO crops are correct** for all 40 validation photos: the remaining errors come from what the photos show, not from cropping
 - ⚠️ With only 40 photos, MAE differences below ~10–20 g can be chance
 
@@ -373,8 +380,7 @@ Water_bottle_level_detection_AIP/
 
 The model keeps predicting **grams directly**. Ordered by expected gain:
 
-- 🔍 **v13: higher resolution** (512 × 384, the size the crops are saved at) for the thin water layer of near-empty bottles
-- 📉 **Cosine learning-rate schedule** so the last epochs are stable and the honest estimate gets closer to the best epoch
+- 📉 **v14: cosine learning-rate schedule** (at 512 × 384) so the last epochs are stable and the honest estimate gets closer to the best epoch
 - 🧠 **Stronger backbone** (e.g. ConvNeXt-Tiny or EfficientNet from `timm`)
 - 🔄 **Zoom/shift augmentation** to match the professor's framing, and test-time flip
 - 📸 **New photos of near-empty bottles (0–150 g) in front of busy backgrounds** (plants, windows, coloured light), the main remaining weakness
