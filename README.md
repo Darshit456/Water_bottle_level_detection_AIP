@@ -19,7 +19,7 @@ This project was created as part of the **AI Project** course at OTH Amberg-Weid
 
 The professor provides a **validation set** (40 photos with the true water weight). The final grade uses a **new, hidden test set** from the professor. He allowed preprocessing and fine-tuning on the validation photos.
 
-**Best result so far:** `resnet18_v8` with **114.2 g MAE** on the professor's 40 photos (46 % better than always guessing the average).
+**Best result so far:** `resnet18_v12` (our photos + a second dataset) with **76.9 g MAE** on the professor's 40 photos (64 % better than always guessing the average), **82.5 %** of photos within ±100 g, median error 41 g. Honest estimate (average of the last 10 epochs): **84.2 g**.
 
 ---
 
@@ -32,15 +32,17 @@ The professor provides a **validation set** (40 photos with the true water weigh
 | 1 | 🖼️ Image preparation (rotation + resizing) | ✅ Done |
 | 2 | 🔢 Data pipeline (tensors, augmentation, DataLoader) | ✅ Done |
 | 3 | 🔍 Model inspection (ResNet-18 layers, filters, feature maps) | ✅ Done |
-| 4 | 🧠 Model training | ✅ Done (v1–v8) |
-| 5 | 📊 Evaluation on the professor's validation set | ✅ Done (v1–v8) |
+| 4 | 🧠 Model training | ✅ Done (v1–v12) |
+| 5 | 📊 Evaluation on the professor's validation set | ✅ Done (v1–v12) |
 | 6 | 🔥 Grad-CAM: where does the model look? | ✅ Done (v4, v5) |
 | 7 | ✂️ Crop the bottle with YOLO11x | ✅ Done (17 of 2870 photos without a detected bottle) |
 | 8 | 🧱 Configurable regression head (`model.py`) | ✅ Done (v7, v8) |
-| 9 | 🤝 Second dataset from another student | ✅ Prepared, v6 trained (branch `experiment-other-dataset`) |
-| 10 | 🎯 Fine-tuning on the professor's photos (5-fold cross-validation) | 🟡 Script ready |
-| 11 | 🧪 Preprocessing (grayscale, CLAHE, horizontal edges) | 🟡 Preview done, training run ready |
-| – | ➕ Combine both datasets + head + long training | ⚪ Next |
+| 9 | 🤝 Second dataset from another student | ✅ Prepared, v6 and v11 trained |
+| 10 | 🎯 Fine-tuning on the professor's photos (5-fold cross-validation) | ⏸️ Dropped: his photos are now the validation set |
+| 11 | 🧪 Preprocessing (grayscale, CLAHE, horizontal edges) | 🟡 Preview done, training run not done |
+| – | 🔁 New data setup: train on all photos, validate on the professor's photos every epoch | ✅ Done (v10–v12) |
+| – | ➕ Combine both datasets + head | ✅ Done (v12, best result) |
+| – | 🔍 Higher input resolution (512 × 384) | ⚪ Next (v13) |
 
 ---
 
@@ -59,7 +61,7 @@ Photos of **4 bottles**, each filled with a known amount of water (weighed on a 
 
 - 📷 **2870 photos**, from empty to full for every bottle (full = up to the company's fill line)
 - 💡 Different backgrounds, lighting, angles and distances (mostly one university lab)
-- 🔀 Train / test split **by fill level** (all photos of one level stay together): 2304 train, 566 test (2294 / 559 after removing photos without a detected bottle)
+- 🔀 Train / test split **by fill level** (all photos of one level stay together): 2304 train, 566 test (2294 / 559 after removing photos without a detected bottle). Used up to v8; **since v10 all 2853 photos are used for training** (see [Data setup](#-data-setup-since-v10))
 - 🧊 **Frozen** since v4, so all later experiments use the same data
 
 | Bottle | Test levels |
@@ -76,7 +78,8 @@ Level folders must be named like `0123gm`; `make_labels.py` skips any other fold
 - 📷 **2796 photos**, 12–22 levels per bottle, including **near-empty levels** (25, 50, 75 g for A; 50 g for B, C, D)
 - 🔍 **Duplicate check** with image fingerprints: **0** copies of the professor's validation photos
 - ✂️ YOLO crops: median confidence 0.94, only 2 photos without a detected bottle
-- Used only on the branch `experiment-other-dataset` (see [Branches](#-branches))
+- Used in v6, v11 (alone) and v12 (together with ours), on the branches `experiment-other-dataset` and `experiment-combined` (see [Branches](#-branches))
+- `step9_prepare_other.py` converts its folder names to our format: bottle folders → A/B/C/D, `25ml` → 25 g (1 ml of water = 1 g). Both datasets then have the same columns, so they can simply be combined
 
 **Folder structure** (both stored outside the repository, paths in `src/config.py`):
 
@@ -102,10 +105,22 @@ photo → upright (EXIF) → YOLO11x bottle crop → resize 384×288 → augment
 
 - **Bottle crop:** pretrained YOLO11x (COCO class "bottle"), larger margin on top, padding instead of cutting the bottle
 - **Transfer learning:** ResNet-18 pretrained on ImageNet (via `timm`), all layers fine-tuned
-- **Head (v7, v8):** `Linear 512→256 → ReLU → Dropout 0.3 → Linear 256→64 → ReLU → Dropout 0.3 → Linear 64→1`; v1–v6 used a single `Linear 512→1`
+- **Head (v7 onwards):** `Linear 512→256 → ReLU → Dropout 0.3 → Linear 256→64 → ReLU → Dropout 0.3 → Linear 64→1` (147,841 learnable numbers); v1–v6 used a single `Linear 512→1`. ResNet's original 1000-class layer is removed
 - **Augmentation:** horizontal flip, rotation ±8°, colour jitter (never vertical flip)
-- **Target:** the model predicts **grams directly** (one output = grams ÷ 1000)
-- **Training:** L1 loss (= MAE), AdamW, learning rate 1e-4, batch size 16, 30 epochs (v8: 150), the epoch with the lowest test MAE is kept
+- **Target:** the model predicts **grams directly** (one output = grams ÷ 1000): a **regression** model, no classes and no softmax
+- **Training:** L1 loss (= MAE), AdamW, learning rate 1e-4, batch size 16. v1–v8: 30 epochs (v8: 150), the epoch with the lowest **test** MAE is kept. **Since v10:** 50 epochs, the epoch with the lowest **validation** MAE (professor's photos) is kept
+
+### 🔁 Data setup (since v10)
+
+As required by the professor:
+
+| Role | Before (v1–v8) | Since v10 |
+| :--- | :--- | :--- |
+| **Training** | About 80 % of the photos | **All** photos of the chosen dataset(s) |
+| **Validation** (chooses the best epoch) | Our own test levels | **The professor's 40 photos**, checked after every epoch |
+| **Final test** | – | **The professor's hidden test set** (never used for any decision) |
+
+Because the best epoch is chosen on the 40 validation photos, its MAE is slightly optimistic. The script therefore also reports the **average validation MAE of the last 10 epochs** as an honest estimate.
 - **Metrics:** MAE in grams, share of photos within ±25 / 50 / 100 g, R², slope of predicted vs true
 
 ---
@@ -123,14 +138,15 @@ photo → upright (EXIF) → YOLO11x bottle crop → resize 384×288 → augment
 | `src/crop.py` | YOLO11x bottle detection and cropping (shared by steps 7 and 9) |
 | `src/step7_make_crops.py` | Crops all our photos and the professor's photos, logs confidence and fallbacks, previews |
 | `src/model.py` | Builds the network (backbone + head) in one place; saves/loads `models/<run>.json` |
-| `src/step4_train.py` | Trains a run, saves the best weights, plots, per-level results, logs to `results/experiments.csv` |
+| `src/step4_train.py` | Trains a run on all photos of `DATA_SOURCE` (`ours`, `other` or `both`), validates on the professor's photos after every epoch, saves the best epoch, results by range, learning curve, logs to `results/experiments.csv`; also writes `step5_validation_<run>.csv` for `compare_runs.py` |
 | `src/step5_evaluate.py` | Tests a run on the professor's 40 photos: MAE by range, near-empty vs rest, tolerance accuracy, baselines |
 | `src/step6_gradcam.py` | Grad-CAM heatmaps for best/worst validation photos and some test photos |
 | `src/compare_runs.py` | Compares all evaluated runs on the professor's photos (MAE, accuracy, R², slope), with plots |
 | `src/preprocess.py` | Grayscale, CLAHE, horizontal edges (Sobel-y), adaptive threshold, Canny, 3-view input |
 | `src/step11_preview_preprocessing.py` | Shows the preprocessing methods side by side on the professor's crops |
 | `src/step9_prepare_other.py` | *(branch)* Labels, duplicate check and crops for the second dataset |
-| `src/step10_finetune_cv.py` | *(branch)* Fine-tunes on the professor's photos with 5-fold cross-validation |
+| `src/step10_finetune_cv.py` | *(branch, not used)* Fine-tunes on the professor's photos with 5-fold cross-validation |
+| `src/memory_test.py` | Measures GPU memory and time per training step at different image sizes |
 
 ---
 
@@ -147,7 +163,10 @@ Each experiment changes **one thing**, so we know what caused the difference.
 | v5 | **Bottle crops** (YOLO) instead of whole photos | 2294 / 559 | 30 | 30 |
 | v6 | **Second dataset only** (crops) *(branch)* | 2321 / 473 | 30 | 30 |
 | v7 | **Head 512→256→64→1** with dropout (crops, our data) | 2294 / 559 | 30 | 26 |
-| **v8** | **Same as v7, trained 150 epochs** | 2294 / 559 | 150 | 135 |
+| v8 | **Same as v7, trained 150 epochs** | 2294 / 559 | 150 | 135 |
+| v10 | **New data setup:** all our photos for training, professor's photos for validation | 2853 / – | 50 (stopped at 47) | 38 |
+| v11 | Same as v10, but **second dataset only** *(branch)* | 2794 / – | 50 | 35 |
+| **v12** | Same as v10, but **both datasets** *(branch)* | 5647 / – | 50 | 40 |
 
 > An earlier v4 run (before the last data round) was retrained under the same name; in the CSV logs the two v4 rows can be told apart by date and photo counts.
 
@@ -165,6 +184,8 @@ Each experiment changes **one thing**, so we know what caused the difference.
 | v6 | 206.4 g | 64.5 g | +69 % *(own test split of the second dataset)* |
 | v7 | 151.2 g | 68.5 g | +55 % |
 | **v8** | 151.2 g | **52.8 g** | **+65 %** |
+
+> Since v10 there is no own test split (all photos are used for training), so v10–v12 appear only in the validation results.
 
 > ⚠️ Test splits differ between data versions, so test numbers are only comparable on the same data (v2 vs v3; v5 vs v7 vs v8). The professor's validation set below is the fair comparison across all runs.
 
@@ -187,7 +208,12 @@ This set never changes, so all runs can be compared directly. Baseline = always 
 | v5 | 228.0 g | 87.6 g | 81.8 g | 138.4 g | 212.5 g | 35 % |
 | v6 | 143.3 g | 112.7 g | 132.8 g | 130.7 g | 212.5 g | 38.5 % |
 | v7 | 194.7 g | 84.9 g | 112.5 g | 135.1 g | 212.5 g | 36 % |
-| **v8** | 184.7 g | **74.3 g** | **69.6 g** | **114.2 g** | 212.5 g | **46 %** |
+| v8 | 184.7 g | 74.3 g | 69.6 g | 114.2 g | 212.5 g | 46 % |
+| v10 | 147.8 g | 92.4 g | 77.4 g | 108.3 g | 212.5 g | 49 % |
+| v11 | **85.7 g** | 116.8 g | 65.1 g | 88.3 g | 212.5 g | 58 % |
+| **v12** | 123.1 g | **44.3 g** | **53.6 g** | **76.9 g** | 212.5 g | **64 %** |
+
+Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g, v11 95.7 g, **v12 84.2 g**.
 
 ### Accuracy and "is it still guessing?" (from `compare_runs.py`)
 
@@ -200,7 +226,12 @@ This set never changes, so all runs can be compared directly. Baseline = always 
 | v5 | 15 % | 27.5 % | 47.5 % | 304 g | 0.40 | 0.48 | 245 g |
 | v6 | 10 % | 25 % | 52.5 % | **202 g** | 0.53 | 0.61 | **128 g** |
 | v7 | 7.5 % | 20 % | 47.5 % | 268 g | 0.53 | 0.52 | 198 g |
-| **v8** | **22.5 %** | **35 %** | **62.5 %** | 241 g | **0.54** | **0.66** | 173 g |
+| v8 | 22.5 % | 35 % | 62.5 % | 241 g | 0.54 | 0.66 | 173 g |
+| v10 | 10 % | 35 % | 55 % | 193 g | 0.68 | 0.71 | 130 g |
+| v11 | 20 % | 37.5 % | 57.5 % | 124 g | **0.78** | 0.78 | **72 g** |
+| **v12** | **30 %** | **62.5 %** | **82.5 %** | **110 g** | 0.73 | **0.83** | 108 g |
+
+*v10–v12 R², slope and empty-bottle prediction calculated from the printed predictions; `compare_runs.py` gives the exact values.*
 
 *R²: 1 = perfect, 0 = as good as always guessing the average. Slope: 1 = predictions follow the truth, below 1 = squeezed towards the middle.*
 
@@ -211,6 +242,12 @@ This set never changes, so all runs can be compared directly. Baseline = always 
 - ➖ **The second dataset alone (v6) is about as good overall** (131 g), but **much better for near-empty bottles** (202 vs 304 g) and squeezes less (slope 0.61); our data is better above 520 g
 - ✅ **The deeper head needs long training:** after 30 epochs (v7) it was no better than v5, but after 150 epochs (v8) it reached **114.2 g**, the best result. Bootstrap check v8 vs v7: 96 % probability that v8 is better (mean gain 21 g)
 - ❌ **Near-empty bottles remain the main error:** in v8, six photos between 3 and 141 g are predicted at 370–530 g and cause about half of the total error; the other 34 photos have an MAE of about 69 g
+- ✅ **Training on all photos and choosing the epoch on the professor's photos (v10) helped:** 108.3 g after 38 epochs, better than v8 after 150, with clearly better R² (0.68) and slope (0.71)
+- ✅ **The second dataset is better than ours for the professor's photos (v11):** 88.3 g vs 108.3 g with identical settings (bootstrap: 95 % probability that v11 is better, mean gain 20 g). It fixed most near-empty photos (e.g. 3 g: 302 → 136 g, 141 g: 426 → 177 g), but was worse in the middle range
+- ✅ **Both datasets together (v12) give the best result:** 76.9 g, **82.5 % within ±100 g**, middle range 44 g. Bootstrap: 99 % vs v10 (mean gain 31 g), 75 % vs v11 (mean gain 11 g, not proven with 40 photos). **More varied data helped more than any change to the model**
+- ❌ **Four near-empty photos still cause 45 % of v12's error** (141 g → 614 g, 137 g → 537 g, 3 g → 283 g, 36 g → 261 g); the other 36 photos have an MAE of about 47 g. All four have busy backgrounds (plants, windows, coloured light) seen through the nearly empty glass. MAE (76.9 g) is much higher than the median error (41 g) because of these few large misses
+- ➖ **Averaging v11 and v12 predictions** gives 75.2 g, almost no gain over v12 alone
+- ✅ **The YOLO crops are correct** for all 40 validation photos: the remaining errors come from what the photos show, not from cropping
 - ⚠️ With only 40 photos, MAE differences below ~10–20 g can be chance
 
 Plots: `results/step5_validation_scatter_<run>.png`, `results/step5_best_worst_<run>.png`, `results/compare_runs_ranges.png`, `results/compare_runs_trends.png`
@@ -266,6 +303,7 @@ Picture: `results/step11_preprocessing_preview.png`
 | Narasimhan et al., *Self-supervised Transparent Liquid Segmentation for Robotic Pouring*, 2022 | Segments clear water; fill level = water height ÷ cup height | Same "waterline → height → amount" idea |
 | Eppel & Kachman, *Recognition of liquid surfaces in transparent vessels* | Searches for a curved line spanning the vessel width | Explains how to tell a liquid surface from label edges |
 | Qiao et al., *Water Level Measurement Based on YOLOv5s*, Sensors 2022 | YOLO + waterline row from a binarised profile | Under 1 cm error in 95 % of daylight images, but only 45 % with **transparent water** |
+| Cobo et al., *Artificial intelligence to estimate wine volume from single-view images*, Heliyon 2022 | Regression CNN (Xception, 528 × 528 px, one linear output) on 24,305 photos of red wine | MAE 8 mL, but on a random split of the same lab photos; busy backgrounds lowered accuracy. Supports regression, higher resolution and more background variety |
 
 ---
 
@@ -274,9 +312,10 @@ Picture: `results/step11_preprocessing_preview.png`
 | Branch | Contains |
 | :--- | :--- |
 | `main` | Our dataset, crops, `model.py` head, v1–v5, v7, v8, preprocessing preview |
-| `experiment-other-dataset` | Second dataset (step 9), `DATA_SOURCE` option (ours / other / both), v6, preprocessing training option, fine-tuning script (step 10) |
+| `experiment-other-dataset` | Second dataset (step 9), `DATA_SOURCE` option (ours / other / both), v6, v11, fine-tuning script (step 10) |
+| `experiment-combined` | Copy of `experiment-other-dataset` + v12 (both datasets, best result); planned to be merged into `main` |
 
-The branch keeps the main code safe; if the experiment is kept, it is merged into `main`. Tag `before-other-dataset` marks the state before the experiment.
+The branches keep the main code safe; if an experiment is kept, it is merged into `main`. Tag `before-other-dataset` marks the state before the experiment.
 
 ---
 
@@ -318,13 +357,16 @@ Water_bottle_level_detection_AIP/
    python src/step1_prepare_images.py
    python src/step7_make_crops.py
    ```
-5. For every experiment (set `RUN_NAME` in steps 4, 5 and 6):
+5. Second dataset (once, on the branches):
+   ```bash
+   python src/step9_prepare_other.py
+   ```
+6. For every experiment (set `RUN_NAME` and `DATA_SOURCE` in `step4_train.py`); step 4 validates on the professor's photos itself:
    ```bash
    python src/step4_train.py
-   python src/step5_evaluate.py
-   python src/step6_gradcam.py
    python src/compare_runs.py
    ```
+   `step5_evaluate.py` and `step6_gradcam.py` are optional (extra plots, Grad-CAM).
 
 ---
 
@@ -332,10 +374,12 @@ Water_bottle_level_detection_AIP/
 
 The model keeps predicting **grams directly**. Ordered by expected gain:
 
-- ➕ **Combine what worked:** both datasets (better near-empty) + head + long training (better middle/high weights)
-- 🎯 **Fine-tune on the professor's 40 photos** (allowed), with 5-fold cross-validation for an honest estimate, then on all 40 for the hidden test set
+- 🔍 **v13: higher resolution** (512 × 384, the size the crops are saved at) for the thin water layer of near-empty bottles
+- 📉 **Cosine learning-rate schedule** so the last epochs are stable and the honest estimate gets closer to the best epoch
+- 🧠 **Stronger backbone** (e.g. ConvNeXt-Tiny or EfficientNet from `timm`)
+- 🔄 **Zoom/shift augmentation** to match the professor's framing, and test-time flip
+- 📸 **New photos of near-empty bottles (0–150 g) in front of busy backgrounds** (plants, windows, coloured light), the main remaining weakness
 - 🧪 **Preprocessing run** (grayscale + CLAHE + horizontal edges)
-- 📉 **Learning-rate schedule** to smooth long training
 - 📏 **Waterline approach:** label the waterline on ~400 crops, train a model to find it, convert height to grams per bottle (supported by the related work)
 - 📝 Report and presentation
 

@@ -4,6 +4,8 @@ Everything about turning photos into model input, in one place.
 Reused by step 2, training and evaluation, so all of them
 prepare the images in exactly the same way.
 """
+from pathlib import Path
+
 import torch
 from PIL import Image, ImageOps
 from torch.utils.data import Dataset
@@ -53,7 +55,8 @@ eval_transform = transforms.Compose([
 
 class BottleDataset(Dataset):
     """
-    image_dir: folder to read the images from (whole photos or crops).
+    image_dir: folder to read the images from (whole photos or crops),
+               unless df has an 'image_dir' column (one folder per photo).
     Tells PyTorch two things:
       __len__     -> how many photos there are
       __getitem__ -> photo number i as (image tensor, target)
@@ -63,11 +66,15 @@ class BottleDataset(Dataset):
         self.files = df["filename"].tolist()
         self.targets = (df["water_g"].values / SCALE).astype("float32")
         self.transform = transform
-        self.image_dir = image_dir          # CACHE_DIR = whole photos, CROP_DIR = crops
+        # each photo's folder: from an "image_dir" column (mixed datasets), else one folder for all
+        if "image_dir" in df.columns:
+            self.dirs = df["image_dir"].tolist()
+        else:
+            self.dirs = [image_dir] * len(self.files)
 
     def __len__(self):
         return len(self.files)
 
     def __getitem__(self, i):
-        img = Image.open(self.image_dir / self.files[i]).convert("RGB")
+        img = Image.open(Path(self.dirs[i]) / self.files[i]).convert("RGB")
         return self.transform(img), torch.tensor(self.targets[i])
