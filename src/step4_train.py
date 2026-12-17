@@ -1,12 +1,10 @@
 """
 Step 4: Train the model (transfer learning with ResNet-18).
-Branch version: choose the training photos with DATA_SOURCE.
 
 Data setup (as required by the professor):
-  TRAIN      : ALL photos of DATA_SOURCE (the old 'split' column is ignored)
-                 "ours"  -> our photos
-                 "other" -> the other person's photos (prepared by step 9)
-                 "both"  -> ours + theirs
+  TRAIN      : ALL photos of the datasets in DATA_SOURCES (names from config.DATASETS),
+               read from labels_all.csv (make_labels.py) and the crop log (step 7),
+               without photos where no bottle was found and without copies of validation photos
   VALIDATION : the professor's 40 photos, checked after EVERY epoch
                -> the epoch with the lowest validation MAE is kept
   TEST       : the professor's hidden test set (evaluated later, never used here)
@@ -30,14 +28,13 @@ import torch.nn.functional as F
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
-from config import (CROP_DIR, LABELS_CSV, MODELS_DIR, OTHER_CROP_DIR, OTHER_LABELS_CSV,
-                    RESULTS_DIR, VAL_CROP_DIR, VAL_DIR)
+from config import ALL_LABELS_CSV, DATASETS, MODELS_DIR, RESULTS_DIR, VAL_CROP_DIR, VAL_DIR
 from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v12"      # name for the saved model, plots and log (must be NEW)
-DATA_SOURCE = "both"          # "ours", "other" or "both"
+RUN_NAME = "resnet18_v13"      # name for the saved model, plots and log (must be NEW)
+DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet18"
 EPOCHS = 50                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
@@ -73,26 +70,21 @@ def set_seed(seed):
 
 
 def load_training_photos():
-    """All photos of DATA_SOURCE, without 'no bottle found' photos and validation copies."""
-    parts = []
-    if DATA_SOURCE in ("ours", "both"):
-        ours = pd.read_csv(LABELS_CSV)
-        log = pd.read_csv(RESULTS_DIR / "step7_crop_log_train.csv")
-        ours = ours[~ours["filename"].isin(set(log.loc[log["fallback"], "filename"]))].copy()
-        ours["image_dir"], ours["source"] = str(CROP_DIR), "ours"
-        parts.append(ours)
-    if DATA_SOURCE in ("other", "both"):
-        other = pd.read_csv(OTHER_LABELS_CSV)
-        log = pd.read_csv(RESULTS_DIR / "step9_crop_log_other.csv")
-        other = other[~other["filename"].isin(set(log.loc[log["fallback"], "filename"]))].copy()
-        dup = RESULTS_DIR / "step9_validation_duplicates.csv"
-        if dup.exists():   # never train on copies of the professor's validation photos
-            other = other[~other["filename"].isin(set(pd.read_csv(dup)["other_photo"]))]
-        other["image_dir"], other["source"] = str(OTHER_CROP_DIR), "other"
-        parts.append(other)
-    if not parts:
-        raise SystemExit('DATA_SOURCE must be "ours", "other" or "both"')
-    return pd.concat(parts, ignore_index=True)
+    """All photos of DATA_SOURCES, without 'no bottle found' photos and validation copies."""
+    unknown = set(DATA_SOURCES) - set(DATASETS)
+    if unknown:
+        raise SystemExit(f"Unknown dataset(s) in DATA_SOURCES: {unknown}. Known: {list(DATASETS)}")
+    labels = pd.read_csv(ALL_LABELS_CSV)
+    log = pd.read_csv(RESULTS_DIR / "step7_crop_log.csv", keep_default_na=False)
+    df = labels[labels["source"].isin(DATA_SOURCES)].merge(
+        log[["source", "filename", "fallback", "duplicate_of"]], on=["source", "filename"], how="left")
+    if df["fallback"].isna().any():
+        raise SystemExit("Some photos have no crop yet: run python src/step7_make_crops.py first")
+    usable = (~df["fallback"].astype(bool)) & (df["duplicate_of"] == "")
+    print(f"Left out: {(~usable).sum()} photos (no bottle found or copy of a validation photo)")
+    df = df[usable].reset_index(drop=True)
+    df["image_dir"] = df["source"].map(lambda s: str(DATASETS[s]["crop_dir"]))
+    return df
 
 
 def train_one_epoch(model, loader, optimizer):
@@ -134,7 +126,7 @@ def report(name, val_df):
 
 def plot_learning_curve(history, baseline, best_epoch):
     plt.figure(figsize=(8, 4))
-    plt.plot(history["epoch"], history["train_mae"], label=f"train MAE ({DATA_SOURCE})")
+    plt.plot(history["epoch"], history["train_mae"], label=f"train MAE ({' + '.join(DATA_SOURCES)})")
     plt.plot(history["epoch"], history["val_mae"], label="validation MAE (professor's 40 photos)")
     plt.axhline(baseline, color="gray", ls="--", label=f"baseline ({baseline:.0f} g)")
     plt.axvline(best_epoch, color="red", ls=":", label=f"best epoch ({best_epoch})")
@@ -169,7 +161,7 @@ def main():
 
     # ---------- Data ----------
     train_df = load_training_photos()
-    print(f"Data source: {DATA_SOURCE} -> " +
+    print(f"Data sources: {' + '.join(DATA_SOURCES)} -> " +
           ", ".join(f"{s}: {n} photos" for s, n in train_df["source"].value_counts().items()))
     val_df = pd.read_csv(VAL_DIR / "labels.txt", sep=r"\s+", header=None, names=["filename", "water_g"])
     val_df["image_dir"] = str(VAL_CROP_DIR)
@@ -229,7 +221,7 @@ def main():
     plot_learning_curve(history, baseline, best_epoch)
     log_experiment({
         "date": datetime.now().strftime("%Y-%m-%d %H:%M"), "run": RUN_NAME,
-        "model": MODEL_NAME + " (crops)", "setup": f"train=all {DATA_SOURCE}, val=professor",
+        "model": MODEL_NAME + " (crops)", "setup": f"train=all {'+'.join(DATA_SOURCES)}, val=professor",
         "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}", "head": str(HEAD_SIZES), "dropout": DROPOUT,
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "train_photos": len(train_df), "val_photos": len(val_df),
