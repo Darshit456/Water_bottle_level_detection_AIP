@@ -28,7 +28,7 @@ The professor provides a **validation set** (40 photos with the true water weigh
 | Step | Stage | Status |
 | :---: | :--- | :---: |
 | – | 📸 Dataset collection | ✅ Empty to full for all bottles (frozen) |
-| – | 🏷️ Data labeling (`labels.csv`) | ✅ Done |
+| – | 🏷️ Data labeling (`labels_all.csv`, all datasets) | ✅ Done |
 | 1 | 🖼️ Image preparation (rotation + resizing) | ✅ Done |
 | 2 | 🔢 Data pipeline (tensors, augmentation, DataLoader) | ✅ Done |
 | 3 | 🔍 Model inspection (ResNet-18 layers, filters, feature maps) | ✅ Done |
@@ -78,8 +78,8 @@ Level folders must be named like `0123gm`; `make_labels.py` skips any other fold
 - 📷 **2796 photos**, 12–22 levels per bottle, including **near-empty levels** (25, 50, 75 g for A; 50 g for B, C, D)
 - 🔍 **Duplicate check** with image fingerprints: **0** copies of the professor's validation photos
 - ✂️ YOLO crops: median confidence 0.94, only 2 photos without a detected bottle
-- Used in v6, v11 (alone) and v12 (together with ours), on the branches `experiment-other-dataset` and `experiment-combined` (see [Branches](#-branches))
-- `step9_prepare_other.py` converts its folder names to our format: bottle folders → A/B/C/D, `25ml` → 25 g (1 ml of water = 1 g). Both datasets then have the same columns, so they can simply be combined
+- Used in v6, v11 (alone) and v12 (together with ours)
+- Its folder names differ from ours (`kondrauer_700ml/25ml` instead of `Bottle_B/0025gm`); the `DATASETS` table in `src/config.py` describes each format, and `make_labels.py` converts both to the same columns (bottle folders → A/B/C/D, `25ml` → 25 g, since 1 ml of water = 1 g)
 
 **Folder structure** (both stored outside the repository, paths in `src/config.py`):
 
@@ -89,10 +89,15 @@ Bottle_dataset/                       D:\photos\  (second dataset)
 ├── Bottle_B/ ...                      ├── kondrauer_700ml/ ...
 ├── Bottle_C/ ...                      ├── fachingen_750ml/ ...
 ├── Bottle_D/ ...                      └── labertaler_glass_500ml/ ...
-└── labels.csv
+
+D:\AI_Project\labels_all.csv   ← labels of all datasets (make_labels.py)
 ```
 
-`labels.csv` columns: `filename`, `bottle_id`, `water_g`, `split`.
+### Adding a dataset
+
+All datasets are listed in `DATASETS` in `src/config.py` (photo folder, crop folder, bottle folder names, unit `gm` or `ml`). A new dataset is one more entry; then `make_labels.py` and `step7_make_crops.py` include it automatically (step 7 only crops photos that have no crop yet), and `DATA_SOURCES` in `step4_train.py` selects which datasets to train on.
+
+`labels_all.csv` columns: `filename` (relative to the dataset's photo folder), `bottle_id`, `water_g`, `source` (dataset name).
 
 ---
 
@@ -129,23 +134,21 @@ Because the best epoch is chosen on the 40 validation photos, its MAE is slightl
 
 | Script | What it does |
 | :--- | :--- |
-| `src/config.py` | All paths in one place |
-| `src/make_labels.py` | Reads the dataset folders and creates `labels.csv` with the train/test split; prints gaps and a baseline |
+| `src/config.py` | All paths in one place, including the `DATASETS` table |
+| `src/make_labels.py` | Reads the folders of **all** datasets and creates one `labels_all.csv` (`filename, bottle_id, water_g, source`) |
 | `src/step1_prepare_images.py` | EXIF rotation + small copies (max 512 px) in a cache folder |
 | `src/step2_check_data.py` | Shows how one photo becomes a tensor, augmentation preview, one batch |
 | `src/step3_look_at_model.py` | ResNet-18 parts, tensor shape per layer, first-layer filters, feature maps |
 | `src/data.py` | Shared data code: photo loading, transforms, `BottleDataset` |
 | `src/crop.py` | YOLO11x bottle detection and cropping (shared by steps 7 and 9) |
-| `src/step7_make_crops.py` | Crops all our photos and the professor's photos, logs confidence and fallbacks, previews |
+| `src/step7_make_crops.py` | Crops the photos of **all** datasets and the professor's photos (skips photos already cropped), checks for copies of the professor's photos, one log `results/step7_crop_log.csv`, previews |
 | `src/model.py` | Builds the network (backbone + head) in one place; saves/loads `models/<run>.json` |
-| `src/step4_train.py` | Trains a run on all photos of `DATA_SOURCE` (`ours`, `other` or `both`), validates on the professor's photos after every epoch, saves the best epoch, results by range, learning curve, logs to `results/experiments.csv`; also writes `step5_validation_<run>.csv` for `compare_runs.py` |
+| `src/step4_train.py` | Trains a run on all usable photos of the datasets in `DATA_SOURCES` (e.g. `["ours", "other"]`), validates on the professor's photos after every epoch, saves the best epoch, results by range, learning curve, logs to `results/experiments.csv`; also writes `step5_validation_<run>.csv` for `compare_runs.py` |
 | `src/step5_evaluate.py` | Tests a run on the professor's 40 photos: MAE by range, near-empty vs rest, tolerance accuracy, baselines |
 | `src/step6_gradcam.py` | Grad-CAM heatmaps for best/worst validation photos and some test photos |
 | `src/compare_runs.py` | Compares all evaluated runs on the professor's photos (MAE, accuracy, R², slope), with plots |
 | `src/preprocess.py` | Grayscale, CLAHE, horizontal edges (Sobel-y), adaptive threshold, Canny, 3-view input |
 | `src/step11_preview_preprocessing.py` | Shows the preprocessing methods side by side on the professor's crops |
-| `src/step9_prepare_other.py` | *(branch)* Labels, duplicate check and crops for the second dataset |
-| `src/step10_finetune_cv.py` | *(branch, not used)* Fine-tunes on the professor's photos with 5-fold cross-validation |
 | `src/memory_test.py` | Measures GPU memory and time per training step at different image sizes |
 
 ---
@@ -313,9 +316,9 @@ Picture: `results/step11_preprocessing_preview.png`
 | :--- | :--- |
 | `main` | Our dataset, crops, `model.py` head, v1–v5, v7, v8, preprocessing preview |
 | `experiment-other-dataset` | Second dataset (step 9), `DATA_SOURCE` option (ours / other / both), v6, v11, fine-tuning script (step 10) |
-| `experiment-combined` | Copy of `experiment-other-dataset` + v12 (both datasets, best result); planned to be merged into `main` |
+| `experiment-combined` | Copy of `experiment-other-dataset` + v12 (both datasets, best result); **merged into `main`** |
 
-The branches keep the main code safe; if an experiment is kept, it is merged into `main`. Tag `before-other-dataset` marks the state before the experiment.
+The branches keep the main code safe; if an experiment is kept, it is merged into `main`. After the merge, `main` was cleaned into **one pipeline for all datasets** (the separate step 9 for the second dataset was removed); the branches stay as a record of the experiments. Tag `before-other-dataset` marks the state before the experiment.
 
 ---
 
@@ -328,8 +331,9 @@ Water_bottle_level_detection_AIP/
 │   ├── make_labels.py
 │   ├── step1_prepare_images.py … step7_make_crops.py
 │   ├── step11_preview_preprocessing.py
-│   └── compare_runs.py
-├── results/              ← plots, predictions, experiments.csv, validation_log.csv, compare_runs.csv
+│   ├── compare_runs.py
+│   └── memory_test.py
+├── results/              ← plots, predictions, step7_crop_log.csv, experiments.csv, validation_log.csv, compare_runs.csv
 ├── models/               ← trained weights (.pt) + head settings (.json), not in Git
 ├── check_gpu.py
 ├── requirements.txt
@@ -351,17 +355,12 @@ Water_bottle_level_detection_AIP/
    pip install -r requirements.txt
    ```
 3. Set the dataset and validation paths in `src/config.py`
-4. Prepare the data (once):
+4. Prepare the data (once, and again after adding photos or a dataset):
    ```bash
    python src/make_labels.py
-   python src/step1_prepare_images.py
    python src/step7_make_crops.py
    ```
-5. Second dataset (once, on the branches):
-   ```bash
-   python src/step9_prepare_other.py
-   ```
-6. For every experiment (set `RUN_NAME` and `DATA_SOURCE` in `step4_train.py`); step 4 validates on the professor's photos itself:
+5. For every experiment (set `RUN_NAME` and `DATA_SOURCES` in `step4_train.py`); step 4 validates on the professor's photos itself:
    ```bash
    python src/step4_train.py
    python src/compare_runs.py

@@ -41,12 +41,8 @@ VAL_CROP_DIR = Path(r"D:\AI_Project\validation_crops")
 MODELS_DIR = PROJECT_DIR / "models"      # ignored by Git
 RESULTS_DIR = PROJECT_DIR / "results"    # plots and CSVs, small, in Git
 
-# ---------- Older names, still used by some scripts ----------
-# (steps 1-3, 5, 6 use our dataset only; removed once no script needs them)
+# ---------- Our dataset only (used by the exploration scripts steps 1-3, and steps 5, 6) ----------
 DATA_DIR = DATASETS["ours"]["photo_dir"]
 LABELS_CSV = DATA_DIR / "labels.csv"
 CROP_DIR = DATASETS["ours"]["crop_dir"]
 CACHE_DIR = Path(r"D:\AI_Project\Bottle_dataset_cache")   # small whole photos (step 1, v1-v4)
-OTHER_DIR = DATASETS["other"]["photo_dir"]
-OTHER_CROP_DIR = DATASETS["other"]["crop_dir"]
-OTHER_LABELS_CSV = Path(r"D:\AI_Project\other_dataset\labels_other.csv")   # old step 9 file
