@@ -10,3 +10,4 @@ date,run,model,image_size,epochs,batch_size,learning_rate,train_photos,test_phot
 2026-12-13 00:29,resnet18_v6,resnet18 (crops) data=other,384x288,30,16,0.0001,2321,473,206.4,30,64.5,0c96e14
 2026-12-16 20:18,resnet18_v11,resnet18 (crops),"train=all other, val=professor",384x288,"[256, 64]",0.3,50,16,0.0001,2794,40,212.5,35,88.3,95.7,5ef49c3
 2026-12-16 21:50,resnet18_v12,resnet18 (crops),"train=all both, val=professor",384x288,"[256, 64]",0.3,50,16,0.0001,5647,40,212.5,40,76.9,84.2,2b64ff1
+2026-12-17 17:07,resnet18_v13,resnet18 (crops),"train=all ours+other, val=professor",512x384,"[256, 64]",0.3,50,16,0.0001,5647,40,212.5,45,66.0,69.8,ccc04a3
