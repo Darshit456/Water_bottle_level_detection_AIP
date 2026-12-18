@@ -33,12 +33,14 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v13"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet18_v14"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet18"
 EPOCHS = 50                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
-LEARNING_RATE = 1e-4           # how big each weight change is (0.0001)
+LEARNING_RATE = 1e-4           # how big each weight change is at the start (0.0001)
+LR_SCHEDULE = "constant"         # "cosine": falls smoothly to MIN_LR by the last epoch; "constant": stays the same
+MIN_LR = 1e-6                  # smallest learning rate at the end (cosine only)
 SEED = 42                      # same seed -> (almost) same result every run
 HEAD_SIZES = [256, 64]         # hidden layers between global pooling and the output; [] = 512 -> 1
 DROPOUT = 0.3                  # share of hidden neurons switched off per training step
@@ -182,6 +184,8 @@ def main():
     save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT)
     print(f"Head: {model.fc}")
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
+    scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS, eta_min=MIN_LR)
+                 if LR_SCHEDULE == "cosine" else None)
 
     # ---------- Training loop ----------
     best_mae, best_epoch = float("inf"), 0
@@ -190,7 +194,10 @@ def main():
     print(f"\nTraining {EPOCHS} epochs...")
     for epoch in range(1, EPOCHS + 1):
         start = time.time()
+        lr_used = optimizer.param_groups[0]["lr"]          # learning rate used in this epoch
         train_mae = train_one_epoch(model, train_loader, optimizer)
+        if scheduler is not None:
+            scheduler.step()                                # lower it a little for the next epoch
         val_mae = np.abs(predict(model, val_loader) - val_df["water_g"].values).mean()
         history["epoch"].append(epoch)
         history["train_mae"].append(train_mae)
@@ -200,7 +207,7 @@ def main():
             best_mae, best_epoch = val_mae, epoch
             torch.save(model.state_dict(), best_path)
             note = "  <- best so far, saved"
-        print(f"Epoch {epoch:3d}/{EPOCHS} | train MAE {train_mae:6.1f} g | "
+        print(f"Epoch {epoch:3d}/{EPOCHS} | lr {lr_used:.1e} | train MAE {train_mae:6.1f} g | "
               f"val MAE {val_mae:6.1f} g | {time.time() - start:3.0f} s{note}")
         # save the curve every epoch, so it survives an interrupted run
         pd.DataFrame(history).to_csv(RESULTS_DIR / f"step4_history_{RUN_NAME}.csv", index=False)
@@ -224,6 +231,7 @@ def main():
         "model": MODEL_NAME + " (crops)", "setup": f"train=all {'+'.join(DATA_SOURCES)}, val=professor",
         "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}", "head": str(HEAD_SIZES), "dropout": DROPOUT,
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
+        "lr_schedule": LR_SCHEDULE,
         "train_photos": len(train_df), "val_photos": len(val_df),
         "baseline_mae": round(baseline, 1), "best_epoch": best_epoch,
         "val_mae_best": round(best_mae, 1), "val_mae_last10": round(last10, 1),
