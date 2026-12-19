@@ -33,7 +33,7 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v15"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet18_v16"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet18"
 EPOCHS = 50                    # how many times the model sees all training photos
@@ -235,6 +235,7 @@ def main():
         "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}", "bands": BANDS, "head": str(HEAD_SIZES), "dropout": DROPOUT,
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "lr_schedule": LR_SCHEDULE,
+        "augmentation": "flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter",
         "train_photos": len(train_df), "val_photos": len(val_df),
         "baseline_mae": round(baseline, 1), "best_epoch": best_epoch,
         "val_mae_best": round(best_mae, 1), "val_mae_last10": round(last10, 1),

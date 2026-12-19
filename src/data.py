@@ -39,10 +39,12 @@ train_transform = transforms.Compose([
     transforms.Resize((IMG_HEIGHT, IMG_WIDTH)),            # 1. same size for all
     transforms.RandomHorizontalFlip(p=0.5),                # 2. mirror left-right
     transforms.RandomRotation(degrees=8),                  # 3. small tilt
-    transforms.ColorJitter(brightness=0.3, contrast=0.3,   # 4. other light/camera
+    transforms.RandomAffine(degrees=0, translate=(0.05, 0.08),
+                            scale=(0.75, 1.05)),           # 4. bottle smaller/bigger, shifted (v16+)
+    transforms.ColorJitter(brightness=0.3, contrast=0.3,   # 5. other light/camera
                            saturation=0.3, hue=0.05),
-    transforms.ToTensor(),                                 # 5. image -> numbers 0..1
-    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),     # 6. same scale as ImageNet
+    transforms.ToTensor(),                                 # 6. image -> numbers 0..1
+    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),     # 7. same scale as ImageNet
 ])
 
 # Test / validation: no random changes, so results are repeatable
