@@ -33,7 +33,7 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v16"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet18_v17"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet18"
 EPOCHS = 50                    # how many times the model sees all training photos
@@ -43,6 +43,8 @@ LR_SCHEDULE = "constant"       # "cosine": falls smoothly to MIN_LR by the last 
 MIN_LR = 1e-6                  # smallest learning rate at the end (cosine only)
 SEED = 42                      # same seed -> (almost) same result every run
 BANDS = 8                      # 0 = global pooling (v1-v14); 8 = average per horizontal band (keeps the height)
+BOTTLES = ["A", "B", "C", "D"]   # bottle types for the second output; [] = grams only (v1-v16)
+CLASS_WEIGHT = 0.1             # how much the bottle-type error counts next to the grams error
 HEAD_SIZES = [256, 64]         # hidden layers between pooling and the output; [] = directly -> 1
 DROPOUT = 0.3                  # share of hidden neurons switched off per training step
 RANGES = [(0, 250, "0-250 g"), (251, 520, "251-520 g"), (521, 100_000, "> 520 g")]
@@ -56,6 +58,11 @@ class CropDataset(Dataset):
     def __init__(self, df, transform):
         self.paths = [Path(d) / f for d, f in zip(df["image_dir"], df["filename"])]
         self.targets = (df["water_g"].values / SCALE).astype("float32")
+        # bottle type as a number (A=0, B=1, ...); -1 if unknown (professor's photos have no bottle label)
+        if "bottle_id" in df.columns and BOTTLES:
+            self.bottles = df["bottle_id"].map({b: k for k, b in enumerate(BOTTLES)}).fillna(-1).astype(int).values
+        else:
+            self.bottles = [-1] * len(self.paths)
         self.transform = transform
 
     def __len__(self):
@@ -63,7 +70,7 @@ class CropDataset(Dataset):
 
     def __getitem__(self, i):
         img = Image.open(self.paths[i]).convert("RGB")
-        return self.transform(img), torch.tensor(self.targets[i])
+        return self.transform(img), torch.tensor(self.targets[i]), torch.tensor(self.bottles[i])
 
 
 def set_seed(seed):
@@ -92,25 +99,33 @@ def load_training_photos():
 
 
 def train_one_epoch(model, loader, optimizer):
-    """One pass over all training photos. Returns the average error in grams."""
+    """One pass over all training photos. Returns (average grams error, bottle accuracy or None)."""
     model.train()
-    total_error, count = 0.0, 0
-    for images, targets in loader:
-        images, targets = images.to(DEVICE), targets.to(DEVICE)
-        preds = model(images).squeeze(1)            # 1. FORWARD
-        loss = F.l1_loss(preds, targets)            # 2. LOSS
+    total_error, correct, count = 0.0, 0, 0
+    for images, targets, bottles in loader:
+        images, targets, bottles = images.to(DEVICE), targets.to(DEVICE), bottles.to(DEVICE)
+        if BOTTLES:
+            preds, scores = model.forward_both(images)          # 1. FORWARD: grams and bottle scores
+            preds = preds.squeeze(1)
+            grams_loss = F.l1_loss(preds, targets)               # 2. LOSS: grams error ...
+            bottle_loss = F.cross_entropy(scores, bottles)       #    ... + bottle-type error
+            loss = grams_loss + CLASS_WEIGHT * bottle_loss
+            correct += (scores.argmax(1) == bottles).sum().item()
+        else:
+            preds = model(images).squeeze(1)
+            grams_loss = loss = F.l1_loss(preds, targets)
         optimizer.zero_grad()
         loss.backward()                             # 3. BACKWARD
         optimizer.step()                            # 4. UPDATE
-        total_error += loss.item() * len(images)
+        total_error += grams_loss.item() * len(images)
         count += len(images)
-    return total_error / count * SCALE
+    return total_error / count * SCALE, (correct / count if BOTTLES else None)
 
 
 @torch.no_grad()
 def predict(model, loader):
     model.eval()
-    preds = [model(images.to(DEVICE)).squeeze(1).cpu() for images, _ in loader]
+    preds = [model(images.to(DEVICE)).squeeze(1).cpu() for images, *_ in loader]
     return np.clip(torch.cat(preds).numpy() * SCALE, 0, None)   # water can't be negative
 
 
@@ -182,10 +197,11 @@ def main():
     print(f"Baseline (always guess {train_df['water_g'].mean():.0f} g): validation MAE = {baseline:.1f} g")
 
     # ---------- Model + optimiser ----------
-    model = build_model(MODEL_NAME, HEAD_SIZES, DROPOUT, bands=BANDS).to(DEVICE)
-    save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT, BANDS)
+    model = build_model(MODEL_NAME, HEAD_SIZES, DROPOUT, bands=BANDS, classes=len(BOTTLES)).to(DEVICE)
+    save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT, BANDS, len(BOTTLES))
     print(f"Pooling: {f'{BANDS} horizontal bands' if BANDS else 'global'}")
     print(f"Head: {model.fc}")
+    print(f"Bottle-type output: {BOTTLES} (weight {CLASS_WEIGHT})" if BOTTLES else "Bottle-type output: none")
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
     scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS, eta_min=MIN_LR)
                  if LR_SCHEDULE == "cosine" else None)
@@ -198,7 +214,7 @@ def main():
     for epoch in range(1, EPOCHS + 1):
         start = time.time()
         lr_used = optimizer.param_groups[0]["lr"]          # learning rate used in this epoch
-        train_mae = train_one_epoch(model, train_loader, optimizer)
+        train_mae, bottle_acc = train_one_epoch(model, train_loader, optimizer)
         if scheduler is not None:
             scheduler.step()                                # lower it a little for the next epoch
         val_mae = np.abs(predict(model, val_loader) - val_df["water_g"].values).mean()
@@ -210,7 +226,8 @@ def main():
             best_mae, best_epoch = val_mae, epoch
             torch.save(model.state_dict(), best_path)
             note = "  <- best so far, saved"
-        print(f"Epoch {epoch:3d}/{EPOCHS} | lr {lr_used:.1e} | train MAE {train_mae:6.1f} g | "
+        acc_text = f"bottle {bottle_acc * 100:5.1f} % | " if bottle_acc is not None else ""
+        print(f"Epoch {epoch:3d}/{EPOCHS} | lr {lr_used:.1e} | train MAE {train_mae:6.1f} g | {acc_text}"
               f"val MAE {val_mae:6.1f} g | {time.time() - start:3.0f} s{note}")
         # save the curve every epoch, so it survives an interrupted run
         pd.DataFrame(history).to_csv(RESULTS_DIR / f"step4_history_{RUN_NAME}.csv", index=False)
@@ -236,6 +253,7 @@ def main():
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "lr_schedule": LR_SCHEDULE,
         "augmentation": "flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter",
+        "bottle_output": f"{len(BOTTLES)} classes, weight {CLASS_WEIGHT}" if BOTTLES else "none",
         "train_photos": len(train_df), "val_photos": len(val_df),
         "baseline_mae": round(baseline, 1), "best_epoch": best_epoch,
         "val_mae_best": round(best_mae, 1), "val_mae_last10": round(last10, 1),
