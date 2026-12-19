@@ -15,3 +15,4 @@ date,run,model,image_size,epochs,batch_size,learning_rate,train_photos,test_phot
 2026-12-19 01:20,resnet18_v15,resnet18 (crops),"train=all ours+other, val=professor",512x384,8,"[256, 64]",0.3,50,16,0.0001,constant,5647,40,212.5,47,69.2,76.3,bd80a74
 2026-12-19 02:15,resnet18_v16,resnet18 (crops),"train=all ours+other, val=professor",512x384,8,"[256, 64]",0.3,50,16,0.0001,constant,"flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter",5647,40,212.5,38,52.1,63.1,9bb43ff
 2026-12-19 15:17,resnet18_v17,resnet18 (crops),"train=all ours+other, val=professor",512x384,8,"[256, 64]",0.3,50,16,0.0001,constant,"flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter","4 classes, weight 0.1",5647,40,212.5,30,68.9,76.6,a8ce92b
+2026-12-19 15:47,resnet18_v18,resnet18 (crops),"train=all ours+other, val=professor",512x384,8,"[256, 64]",0.3,25,16,0.0001,onecycle 0.0003/0.001,partner,smoothl1,True,"flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter",none,5647,40,212.5,24,56.6,60.3,29f1676

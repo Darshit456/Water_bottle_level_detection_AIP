@@ -33,17 +33,23 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v17"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet18_v18"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet18"
-EPOCHS = 50                    # how many times the model sees all training photos
+EPOCHS = 25                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
-LEARNING_RATE = 1e-4           # how big each weight change is at the start (0.0001)
-LR_SCHEDULE = "constant"       # "cosine": falls smoothly to MIN_LR by the last epoch; "constant": stays the same
+LEARNING_RATE = 1e-4           # constant / cosine: learning rate for all layers (0.0001)
+LR_SCHEDULE = "onecycle"       # "onecycle": warm up to the max below, then fall (per batch); "cosine"; "constant"
+MAX_LR_BACKBONE = 3e-4         # onecycle only: peak learning rate of the pretrained backbone
+MAX_LR_HEAD = 1e-3             # onecycle only: peak learning rate of the new layers (bands, head)
+WEIGHT_DECAY = 1e-4            # AdamW weight decay (onecycle only; constant/cosine use the AdamW default)
+LOSS = "smoothl1"              # "l1" (v1-v17) or "smoothl1" (like L2 below 50 g, like L1 above)
+TTA = True                     # validation: average the prediction of each photo and its mirror image
 MIN_LR = 1e-6                  # smallest learning rate at the end (cosine only)
 SEED = 42                      # same seed -> (almost) same result every run
 BANDS = 8                      # 0 = global pooling (v1-v14); 8 = average per horizontal band (keeps the height)
-BOTTLES = ["A", "B", "C", "D"]   # bottle types for the second output; [] = grams only (v1-v16)
+DESIGN = "partner"             # band head: "ours" (v15-v17) or "partner" (128-channel bands + global features + sigmoid)
+BOTTLES = []                   # bottle types for the second output; [] = grams only (v1-v16)
 CLASS_WEIGHT = 0.1             # how much the bottle-type error counts next to the grams error
 HEAD_SIZES = [256, 64]         # hidden layers between pooling and the output; [] = directly -> 1
 DROPOUT = 0.3                  # share of hidden neurons switched off per training step
@@ -98,7 +104,13 @@ def load_training_photos():
     return df
 
 
-def train_one_epoch(model, loader, optimizer):
+def grams_loss_fn(preds, targets):
+    if LOSS == "smoothl1":
+        return F.smooth_l1_loss(preds, targets, beta=0.05)   # 0.05 = 50 g
+    return F.l1_loss(preds, targets)
+
+
+def train_one_epoch(model, loader, optimizer, batch_scheduler=None):
     """One pass over all training photos. Returns (average grams error, bottle accuracy or None)."""
     model.train()
     total_error, correct, count = 0.0, 0, 0
@@ -107,17 +119,19 @@ def train_one_epoch(model, loader, optimizer):
         if BOTTLES:
             preds, scores = model.forward_both(images)          # 1. FORWARD: grams and bottle scores
             preds = preds.squeeze(1)
-            grams_loss = F.l1_loss(preds, targets)               # 2. LOSS: grams error ...
+            grams_loss = grams_loss_fn(preds, targets)           # 2. LOSS: grams error ...
             bottle_loss = F.cross_entropy(scores, bottles)       #    ... + bottle-type error
             loss = grams_loss + CLASS_WEIGHT * bottle_loss
             correct += (scores.argmax(1) == bottles).sum().item()
         else:
             preds = model(images).squeeze(1)
-            grams_loss = loss = F.l1_loss(preds, targets)
+            grams_loss = loss = grams_loss_fn(preds, targets)
         optimizer.zero_grad()
         loss.backward()                             # 3. BACKWARD
         optimizer.step()                            # 4. UPDATE
-        total_error += grams_loss.item() * len(images)
+        if batch_scheduler is not None:
+            batch_scheduler.step()                  # onecycle: new learning rate after every batch
+        total_error += (preds.detach() - targets).abs().sum().item()   # grams error (MAE), whatever the loss
         count += len(images)
     return total_error / count * SCALE, (correct / count if BOTTLES else None)
 
@@ -125,7 +139,13 @@ def train_one_epoch(model, loader, optimizer):
 @torch.no_grad()
 def predict(model, loader):
     model.eval()
-    preds = [model(images.to(DEVICE)).squeeze(1).cpu() for images, *_ in loader]
+    preds = []
+    for images, *_ in loader:
+        images = images.to(DEVICE)
+        p = model(images).squeeze(1)
+        if TTA:                                     # also predict the mirror image, take the average
+            p = (p + model(torch.flip(images, dims=[3])).squeeze(1)) / 2
+        preds.append(p.cpu())
     return np.clip(torch.cat(preds).numpy() * SCALE, 0, None)   # water can't be negative
 
 
@@ -197,14 +217,28 @@ def main():
     print(f"Baseline (always guess {train_df['water_g'].mean():.0f} g): validation MAE = {baseline:.1f} g")
 
     # ---------- Model + optimiser ----------
-    model = build_model(MODEL_NAME, HEAD_SIZES, DROPOUT, bands=BANDS, classes=len(BOTTLES)).to(DEVICE)
-    save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT, BANDS, len(BOTTLES))
+    model = build_model(MODEL_NAME, HEAD_SIZES, DROPOUT, bands=BANDS, classes=len(BOTTLES),
+                        design=DESIGN).to(DEVICE)
+    save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT, BANDS, len(BOTTLES), DESIGN)
     print(f"Pooling: {f'{BANDS} horizontal bands' if BANDS else 'global'}")
     print(f"Head: {model.fc}")
     print(f"Bottle-type output: {BOTTLES} (weight {CLASS_WEIGHT})" if BOTTLES else "Bottle-type output: none")
-    optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
-    scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS, eta_min=MIN_LR)
-                 if LR_SCHEDULE == "cosine" else None)
+    print(f"Design: {DESIGN} | loss: {LOSS} | lr schedule: {LR_SCHEDULE} | validation flip TTA: {TTA}")
+    batch_scheduler = scheduler = None
+    if LR_SCHEDULE == "onecycle":
+        # two learning rates: small for the pretrained backbone, bigger for the new layers
+        backbone = list(model.backbone.parameters())
+        ids = {id(q) for q in backbone}
+        head = [q for q in model.parameters() if id(q) not in ids]
+        optimizer = torch.optim.AdamW([{"params": backbone, "lr": MAX_LR_BACKBONE},
+                                       {"params": head, "lr": MAX_LR_HEAD}], weight_decay=WEIGHT_DECAY)
+        batch_scheduler = torch.optim.lr_scheduler.OneCycleLR(
+            optimizer, max_lr=[MAX_LR_BACKBONE, MAX_LR_HEAD],
+            total_steps=EPOCHS * len(train_loader), pct_start=0.1)
+    else:
+        optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
+        if LR_SCHEDULE == "cosine":
+            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS, eta_min=MIN_LR)
 
     # ---------- Training loop ----------
     best_mae, best_epoch = float("inf"), 0
@@ -213,8 +247,8 @@ def main():
     print(f"\nTraining {EPOCHS} epochs...")
     for epoch in range(1, EPOCHS + 1):
         start = time.time()
-        lr_used = optimizer.param_groups[0]["lr"]          # learning rate used in this epoch
-        train_mae, bottle_acc = train_one_epoch(model, train_loader, optimizer)
+        lr_used = optimizer.param_groups[0]["lr"]          # backbone learning rate at the start of this epoch
+        train_mae, bottle_acc = train_one_epoch(model, train_loader, optimizer, batch_scheduler)
         if scheduler is not None:
             scheduler.step()                                # lower it a little for the next epoch
         val_mae = np.abs(predict(model, val_loader) - val_df["water_g"].values).mean()
@@ -251,7 +285,8 @@ def main():
         "model": MODEL_NAME + " (crops)", "setup": f"train=all {'+'.join(DATA_SOURCES)}, val=professor",
         "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}", "bands": BANDS, "head": str(HEAD_SIZES), "dropout": DROPOUT,
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
-        "lr_schedule": LR_SCHEDULE,
+        "lr_schedule": LR_SCHEDULE if LR_SCHEDULE != "onecycle" else f"onecycle {MAX_LR_BACKBONE}/{MAX_LR_HEAD}",
+        "design": DESIGN, "loss": LOSS, "tta": TTA,
         "augmentation": "flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter",
         "bottle_output": f"{len(BOTTLES)} classes, weight {CLASS_WEIGHT}" if BOTTLES else "none",
         "train_photos": len(train_df), "val_photos": len(val_df),
