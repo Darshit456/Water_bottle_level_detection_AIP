@@ -33,18 +33,20 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v14"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet18_v15"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet18"
 EPOCHS = 50                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
 LEARNING_RATE = 1e-4           # how big each weight change is at the start (0.0001)
-LR_SCHEDULE = "constant"         # "cosine": falls smoothly to MIN_LR by the last epoch; "constant": stays the same
+LR_SCHEDULE = "constant"       # "cosine": falls smoothly to MIN_LR by the last epoch; "constant": stays the same
 MIN_LR = 1e-6                  # smallest learning rate at the end (cosine only)
 SEED = 42                      # same seed -> (almost) same result every run
-HEAD_SIZES = [256, 64]         # hidden layers between global pooling and the output; [] = 512 -> 1
+BANDS = 8                      # 0 = global pooling (v1-v14); 8 = average per horizontal band (keeps the height)
+HEAD_SIZES = [256, 64]         # hidden layers between pooling and the output; [] = directly -> 1
 DROPOUT = 0.3                  # share of hidden neurons switched off per training step
 RANGES = [(0, 250, "0-250 g"), (251, 520, "251-520 g"), (521, 100_000, "> 520 g")]
+NUM_WORKERS = 4                # CPU processes preparing photos in parallel (speed only); 0 if errors occur
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -168,11 +170,11 @@ def main():
     val_df = pd.read_csv(VAL_DIR / "labels.txt", sep=r"\s+", header=None, names=["filename", "water_g"])
     val_df["image_dir"] = str(VAL_CROP_DIR)
 
+    workers = dict(num_workers=NUM_WORKERS, persistent_workers=NUM_WORKERS > 0, pin_memory=True)
     train_loader = DataLoader(CropDataset(train_df, train_transform), batch_size=BATCH_SIZE,
-                              shuffle=True, num_workers=0,
-                              generator=torch.Generator().manual_seed(SEED))
+                              shuffle=True, generator=torch.Generator().manual_seed(SEED), **workers)
     val_loader = DataLoader(CropDataset(val_df, eval_transform), batch_size=BATCH_SIZE,
-                            shuffle=False, num_workers=0)
+                            shuffle=False, **workers)
 
     baseline = np.abs(val_df["water_g"] - train_df["water_g"].mean()).mean()
     print(f"Device: {DEVICE}")
@@ -180,8 +182,9 @@ def main():
     print(f"Baseline (always guess {train_df['water_g'].mean():.0f} g): validation MAE = {baseline:.1f} g")
 
     # ---------- Model + optimiser ----------
-    model = build_model(MODEL_NAME, HEAD_SIZES, DROPOUT).to(DEVICE)
-    save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT)
+    model = build_model(MODEL_NAME, HEAD_SIZES, DROPOUT, bands=BANDS).to(DEVICE)
+    save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT, BANDS)
+    print(f"Pooling: {f'{BANDS} horizontal bands' if BANDS else 'global'}")
     print(f"Head: {model.fc}")
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
     scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS, eta_min=MIN_LR)
@@ -229,7 +232,7 @@ def main():
     log_experiment({
         "date": datetime.now().strftime("%Y-%m-%d %H:%M"), "run": RUN_NAME,
         "model": MODEL_NAME + " (crops)", "setup": f"train=all {'+'.join(DATA_SOURCES)}, val=professor",
-        "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}", "head": str(HEAD_SIZES), "dropout": DROPOUT,
+        "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}", "bands": BANDS, "head": str(HEAD_SIZES), "dropout": DROPOUT,
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "lr_schedule": LR_SCHEDULE,
         "train_photos": len(train_df), "val_photos": len(val_df),

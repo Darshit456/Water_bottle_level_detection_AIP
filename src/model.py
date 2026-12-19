@@ -3,11 +3,20 @@ model.py
 Builds the network in ONE place, so training, evaluation and Grad-CAM
 always use exactly the same architecture.
 
-  backbone : pretrained ResNet (timm) -> global pooling -> 512 numbers per photo
-  head     : either one layer  Linear(512 -> 1)                      (v1-v5)
-             or a small MLP     512 -> 256 -> 64 -> 1 with ReLU and Dropout
+Two ways to turn the backbone's feature map into one number:
 
-Training saves models/<run>.json with the head settings; evaluation reads it.
+  bands = 0 (v1-v14): GLOBAL pooling
+      backbone -> feature map (512 x 16 x 12) -> average of everything -> 512 numbers -> head
+      The height information (WHERE something is in the photo) is averaged away.
+
+  bands = 8 (v15+): BAND pooling
+      backbone -> feature map (512 x 16 x 12) -> average per horizontal band (8 bands from
+      top to bottom) -> 512 x 8 = 4096 numbers -> head
+      The head sees WHAT is in each band, so it can tell at which height the water surface is.
+
+  head: [] -> Linear(n -> 1), or e.g. [256, 64] -> Linear-ReLU-Dropout blocks -> Linear(-> 1)
+
+Training saves models/<run>.json with these settings; evaluation reads it.
 """
 import json
 
@@ -18,25 +27,45 @@ from torch import nn
 from config import MODELS_DIR
 
 
-def build_model(model_name="resnet18", head_sizes=(), dropout=0.0, pretrained=True):
-    """
-    head_sizes = ()        -> Linear(512 -> 1)
-    head_sizes = (256, 64) -> Linear(512->256) ReLU Dropout, Linear(256->64) ReLU Dropout, Linear(64->1)
-    """
+def make_head(n_in, head_sizes, dropout):
+    """head_sizes = (256, 64) -> Linear(n_in->256) ReLU Dropout, Linear(256->64) ReLU Dropout, Linear(64->1)"""
+    layers = []
+    for n_out in head_sizes:
+        layers += [nn.Linear(n_in, n_out), nn.ReLU(), nn.Dropout(dropout)]
+        n_in = n_out
+    layers.append(nn.Linear(n_in, 1))                  # the output neuron: grams / 1000
+    return nn.Sequential(*layers)
+
+
+class BandModel(nn.Module):
+    """Backbone + band pooling + head. Works with any timm backbone (ResNet, EfficientNet, ...)."""
+
+    def __init__(self, model_name, bands, head_sizes, dropout, pretrained):
+        super().__init__()
+        # num_classes=0: no classification layer, we only use the feature map
+        self.backbone = timm.create_model(model_name, pretrained=pretrained, num_classes=0)
+        self.pool = nn.AdaptiveAvgPool2d((bands, 1))   # (C, H, W) -> (C, bands, 1): one average per band
+        self.fc = make_head(self.backbone.num_features * bands, head_sizes, dropout)
+
+    def forward(self, x):
+        maps = self.backbone.forward_features(x)       # (batch, 512, 16, 12) for ResNet-18 at 512 x 384
+        bands = self.pool(maps)                         # (batch, 512, 8, 1)
+        return self.fc(torch.flatten(bands, 1))         # (batch, 4096) -> (batch, 1)
+
+
+def build_model(model_name="resnet18", head_sizes=(), dropout=0.0, pretrained=True, bands=0):
+    if bands:
+        return BandModel(model_name, bands, head_sizes, dropout, pretrained)
+    # global pooling (v1-v14): timm's own model, its last layer 'fc' replaced by our head
     model = timm.create_model(model_name, pretrained=pretrained, num_classes=1)
     if head_sizes:
-        layers, n_in = [], model.num_features          # 512 for ResNet-18
-        for n_out in head_sizes:
-            layers += [nn.Linear(n_in, n_out), nn.ReLU(), nn.Dropout(dropout)]
-            n_in = n_out
-        layers.append(nn.Linear(n_in, 1))               # the output neuron
-        model.fc = nn.Sequential(*layers)               # replaces the single 512 -> 1 layer
+        model.fc = make_head(model.num_features, head_sizes, dropout)   # 512 for ResNet-18
     return model
 
 
-def save_model_info(run_name, model_name, head_sizes, dropout):
+def save_model_info(run_name, model_name, head_sizes, dropout, bands=0):
     """Write models/<run>.json so the same architecture can be rebuilt later."""
-    info = {"model_name": model_name, "head_sizes": list(head_sizes), "dropout": dropout}
+    info = {"model_name": model_name, "head_sizes": list(head_sizes), "dropout": dropout, "bands": bands}
     (MODELS_DIR / f"{run_name}.json").write_text(json.dumps(info, indent=2))
 
 
@@ -47,6 +76,7 @@ def load_trained_model(run_name, default_model="resnet18", device="cpu"):
         info = json.loads(info_path.read_text())
     else:                                               # v1-v5: plain 512 -> 1 head
         info = {"model_name": default_model, "head_sizes": [], "dropout": 0.0}
-    model = build_model(info["model_name"], info["head_sizes"], info["dropout"], pretrained=False)
+    model = build_model(info["model_name"], info["head_sizes"], info["dropout"],
+                        pretrained=False, bands=info.get("bands", 0))   # older runs: no "bands" -> 0
     model.load_state_dict(torch.load(MODELS_DIR / f"{run_name}.pt", map_location=device))
     return model.to(device).eval()
