@@ -19,7 +19,7 @@ This project was created as part of the **AI Project** course at OTH Amberg-Weid
 
 The professor provides a **validation set** (40 photos with the true water weight). The final grade uses a **new, hidden test set** from the professor. He allowed preprocessing and fine-tuning on the validation photos.
 
-**Best result so far:** `resnet18_v13` (our photos + a second dataset, input 512 × 384) with **66.0 g MAE** on the professor's 40 photos (69 % better than always guessing the average), **82.5 %** of photos within ±100 g, median error 36 g, R² 0.83. Honest estimate (average of the last 10 epochs): **69.8 g**.
+**Best result so far:** `resnet18_v16` (our photos + a second dataset, input 512 × 384, **8-band pooling**, **zoom/shift augmentation**) with **52.1 g MAE** on the professor's 40 photos (75 % better than always guessing the average), **90 %** of photos within ±100 g, median error 30.5 g, R² 0.88. Honest estimate (average of the last 10 epochs): **63.1 g**.
 
 ---
 
@@ -42,8 +42,12 @@ The professor provides a **validation set** (40 photos with the true water weigh
 | 11 | 🧪 Preprocessing (grayscale, CLAHE, horizontal edges) | 🟡 Preview done, training run not done |
 | – | 🔁 New data setup: train on all photos, validate on the professor's photos every epoch | ✅ Done (v10–v12) |
 | – | ➕ Combine both datasets + head | ✅ Done (v12) |
-| – | 🔍 Higher input resolution (512 × 384) | ✅ Done (v13, best result) |
-| – | 📉 Cosine learning-rate schedule | ⚪ Next (v14) |
+| – | 🔍 Higher input resolution (512 × 384) | ✅ Done (v13) |
+| – | 📉 Cosine learning-rate schedule (50 epochs) | ✅ Tested (v14): stable, but worse |
+| – | 📏 Band pooling (8 horizontal bands) | ✅ Done (v15) |
+| – | 🔄 Zoom/shift augmentation | ✅ Done (v16, best result) |
+| – | ⚡ Parallel data loading (4 workers) | ✅ Done: about 3× faster training |
+| – | 🏷️ Bottle-type output | ⚪ Next (v17) |
 
 ---
 
@@ -111,11 +115,12 @@ photo → upright (EXIF) → YOLO11x bottle crop (saved 512×384) → resize 512
 
 - **Bottle crop:** pretrained YOLO11x (COCO class "bottle"), larger margin on top, padding instead of cutting the bottle
 - **Transfer learning:** ResNet-18 pretrained on ImageNet (via `timm`), all layers fine-tuned
-- **Head (v7 onwards):** `Linear 512→256 → ReLU → Dropout 0.3 → Linear 256→64 → ReLU → Dropout 0.3 → Linear 64→1` (147,841 learnable numbers); v1–v6 used a single `Linear 512→1`. ResNet's original 1000-class layer is removed
+- **Pooling:** v1–v14 average the whole final feature map (global pooling, 512 numbers). **Since v15: band pooling**: the 512 × 16 × 12 feature map is averaged per **horizontal band** (8 bands from top to bottom), giving 512 × 8 = 4096 numbers. The head then knows **at which height** features appear, i.e. where the water surface is. Set with `BANDS` in `step4_train.py` (0 = global); implemented in `model.py` (`BandModel`, works with any `timm` backbone)
+- **Head (v7 onwards):** `Linear 512→256 → ReLU → Dropout 0.3 → Linear 256→64 → ReLU → Dropout 0.3 → Linear 64→1` (147,841 learnable numbers; with band pooling the first layer takes 4096 inputs, 1,065,345 numbers); v1–v6 used a single `Linear 512→1`. ResNet's original 1000-class layer is removed
 - **Input size:** 512 × 384 since v13 (the size the crops are saved at); v1–v12 used 384 × 288. Set in `src/data.py` (`IMG_HEIGHT, IMG_WIDTH`); to re-evaluate an older model, set it back to `384, 288`
-- **Augmentation:** horizontal flip, rotation ±8°, colour jitter (never vertical flip)
+- **Augmentation:** horizontal flip, rotation ±8°, colour jitter (never vertical flip). **Since v16 also zoom/shift** (`RandomAffine`: scale 0.75–1.05, shift up to 5 % sideways and 8 % up/down; empty areas black like padded crops), so the bottle appears at different sizes and heights
 - **Target:** the model predicts **grams directly** (one output = grams ÷ 1000): a **regression** model, no classes and no softmax
-- **Training:** L1 loss (= MAE), AdamW, learning rate 1e-4, batch size 16. v1–v8: 30 epochs (v8: 150), the epoch with the lowest **test** MAE is kept. **Since v10:** 50 epochs, the epoch with the lowest **validation** MAE (professor's photos) is kept
+- **Training:** L1 loss (= MAE), AdamW, constant learning rate 1e-4 (`LR_SCHEDULE = "cosine"` optional), batch size 16, 4 data-loading workers (`NUM_WORKERS`, about 45 s per epoch instead of 135 s). v1–v8: 30 epochs (v8: 150), the epoch with the lowest **test** MAE is kept. **Since v10:** 50 epochs, the epoch with the lowest **validation** MAE (professor's photos) is kept
 
 ### 🔁 Data setup (since v10)
 
@@ -172,7 +177,10 @@ Each experiment changes **one thing**, so we know what caused the difference.
 | v10 | **New data setup:** all our photos for training, professor's photos for validation | 2853 / – | 50 (stopped at 47) | 38 |
 | v11 | Same as v10, but **second dataset only** *(branch)* | 2794 / – | 50 | 35 |
 | v12 | Same as v10, but **both datasets** | 5647 / – | 50 | 40 |
-| **v13** | Same as v12, but **input 512 × 384** (instead of 384 × 288) | 5647 / – | 50 | 45 |
+| v13 | Same as v12, but **input 512 × 384** (instead of 384 × 288) | 5647 / – | 50 | 45 |
+| v14 | Same as v13, but **cosine learning-rate schedule** | 5647 / – | 50 | 44 |
+| v15 | Same as v13, but **8-band pooling** | 5647 / – | 50 | 47 |
+| **v16** | Same as v15, plus **zoom/shift augmentation** | 5647 / – | 50 | 38 |
 
 > An earlier v4 run (before the last data round) was retrained under the same name; in the CSV logs the two v4 rows can be told apart by date and photo counts.
 
@@ -218,9 +226,12 @@ This set never changes, so all runs can be compared directly. Baseline = always 
 | v10 | 147.8 g | 92.4 g | 77.4 g | 108.3 g | 212.5 g | 49 % |
 | v11 | **85.7 g** | 116.8 g | 65.1 g | 88.3 g | 212.5 g | 58 % |
 | v12 | 123.1 g | **44.3 g** | 53.6 g | 76.9 g | 212.5 g | 64 % |
-| **v13** | 96.6 g | 53.1 g | **42.5 g** | **66.0 g** | 212.5 g | **69 %** |
+| v13 | 96.6 g | **53.1 g** | 42.5 g | 66.0 g | 212.5 g | 69 % |
+| v14 | 87.7 g | 89.2 g | 53.3 g | 77.0 g | 212.5 g | 64 % |
+| v15 | 60.3 g | 111.2 g | 40.6 g | 69.2 g | 212.5 g | 67 % |
+| **v16** | **57.4 g** | 65.7 g | **33.4 g** | **52.1 g** | 212.5 g | **75 %** |
 
-Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g, v11 95.7 g, v12 84.2 g, **v13 69.8 g**.
+Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g, v11 95.7 g, v12 84.2 g, v13 69.8 g, v14 78.3 g, v15 76.3 g, **v16 63.1 g**.
 
 ### Accuracy and "is it still guessing?" (from `compare_runs.py`)
 
@@ -237,9 +248,12 @@ Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g,
 | v10 | 10 % | 35 % | 55 % | 193 g | 0.68 | 0.71 | 130 g |
 | v11 | 20 % | 37.5 % | 57.5 % | 124 g | **0.78** | 0.78 | **72 g** |
 | v12 | 30 % | 62.5 % | **82.5 %** | **110 g** | 0.73 | **0.83** | 108 g |
-| **v13** | **32.5 %** | **65 %** | **82.5 %** | 123 g | **0.83** | 0.78 | 94 g |
+| v13 | 32.5 % | 65 % | 82.5 % | 123 g | 0.83 | 0.78 | 94 g |
+| v14 | 35 % | 50 % | 67.5 % | 102 g | 0.81 | 0.83 | 64 g |
+| v15 | 37.5 % | 67.5 % | 82.5 % | **79 g** | 0.78 | 0.86 | **33 g** |
+| **v16** | **40 %** | **70 %** | **90 %** | 89 g | **0.88** | **0.89** | 37 g |
 
-*v10–v13 R², slope and empty-bottle prediction calculated from the printed predictions; `compare_runs.py` gives the exact values.*
+*v10–v16 R², slope and empty-bottle prediction calculated from the printed predictions; `compare_runs.py` gives the exact values.*
 
 *R²: 1 = perfect, 0 = as good as always guessing the average. Slope: 1 = predictions follow the truth, below 1 = squeezed towards the middle.*
 
@@ -257,6 +271,11 @@ Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g,
 - ➖ **Averaging v11 and v12 predictions** gives 75.2 g, almost no gain over v12 alone
 - ✅ **Higher input resolution (v13, 512 × 384) helped:** best epoch 76.9 → 66.0 g, and more importantly the honest last-10 average 84.2 → **69.8 g**, with a much calmer end of training (last 10 epochs between 66 and 73 g instead of 77–91 g). Bootstrap on the best epoch: 78 % probability that v13 is better (mean gain 11 g). Costs about 1.4× the training time (135 s instead of 95 s per epoch)
 - ➖ **But resolution did not fix the near-empty case:** below 100 g stayed at about 120 g. The gain came from heavy bottles (> 520 g: 53.6 → 42.5 g) and two problem photos (3 g: 283 → 24 g, 141 g: 614 → 270 g). Three photos fail in almost every model: 36 g (large label), 137 g (plant behind the bottle) and 90 g (blue light)
+- ➖ **A cosine learning-rate schedule over 50 epochs (v14) made the end of training very stable** (last 10 epochs within 77–80 g) **but worse:** 77.0 g, last-10 78.3 g (bootstrap: 94 % that v13 is better). The learning rate fell too early, so the model stopped learning (train MAE stuck at about 41 g vs 36 g in v13). A cosine schedule needs more epochs; planned for the final training
+- ✅ **Band pooling (v15) fixed the "impossible" near-empty photos:** 137 g (plant behind the bottle): 425 → 140 g, 90 g (blue light): 296 → 106 g; below 100 g 123 → 79 g. **But three middle photos were predicted as almost empty** (359 → 115 g, 368 → 95 g, 467 → 134 g), so the overall MAE did not improve (69.2 g). In those photos the waterline lines up with a label edge, or the photo was taken from a low angle
+- ✅ **Zoom/shift augmentation made band pooling work (v16):** 52.1 g, honest last-10 **63.1 g**, 90 % within ±100 g. Bootstrap: 98.5 % better than v15 (mean gain 17 g) and 91 % better than v13 (mean gain 14 g). The model now reads the waterline relative to the bottle instead of at fixed bands (e.g. 467 g: 134 → 372 g, 536 g: 456 → 537 g). Remaining large errors: 36 g → 403 g (large label; without this photo the MAE is 43.9 g) and 368 g → 109 g (waterline exactly at the label edge). Validation still varies between 56 and 70 g in the last 10 epochs
+- ✅ **Parallel data loading (4 workers) made training about 3× faster** (135 → 45 s per epoch): before, the GPU waited for the CPU to decode and augment the photos; now the GPU is used about 90–100 %
+- 🤝 **Comparison with a teammate's model** (EfficientNet-B0, whole photos, 8 image bands, bottle-type output, OneCycle schedule, random-crop augmentation): 57.8 g on the professor's photos (65.7 g when they were not used to pick the epoch). With band pooling and zoom/shift, our model now reaches a similar level (52.1 g, honest 63.1 g)
 - ✅ **The YOLO crops are correct** for all 40 validation photos: the remaining errors come from what the photos show, not from cropping
 - ⚠️ With only 40 photos, MAE differences below ~10–20 g can be chance
 
@@ -380,9 +399,11 @@ Water_bottle_level_detection_AIP/
 
 The model keeps predicting **grams directly**. Ordered by expected gain:
 
-- 📉 **v14: cosine learning-rate schedule** (at 512 × 384) so the last epochs are stable and the honest estimate gets closer to the best epoch
-- 🧠 **Stronger backbone** (e.g. ConvNeXt-Tiny or EfficientNet from `timm`)
-- 🔄 **Zoom/shift augmentation** to match the professor's framing, and test-time flip
+- 🏷️ **v17: second output for the bottle type** (A/B/C/D), so the model knows the bottle's size and label position
+- 📉 **Final training with a cosine schedule over 100 epochs** (about 80 min) on the best setup, so the final model is stable
+- 🧠 **Stronger backbone** (e.g. EfficientNet-B0 or ConvNeXt-Tiny from `timm`; `BandModel` already supports them)
+- 🔁 **Repeat a run with another seed** to measure run-to-run variation
+- 🔄 **Test-time flip** (average the prediction of a photo and its mirror image)
 - 📸 **New photos of near-empty bottles (0–150 g) in front of busy backgrounds** (plants, windows, coloured light), the main remaining weakness
 - 🧪 **Preprocessing run** (grayscale + CLAHE + horizontal edges)
 - 📏 **Waterline approach:** label the waterline on ~400 crops, train a model to find it, convert height to grams per bottle (supported by the related work)
