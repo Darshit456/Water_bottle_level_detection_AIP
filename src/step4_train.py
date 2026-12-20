@@ -33,11 +33,11 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet34_v20"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet50_v21"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
-MODEL_NAME = "resnet34"
-INIT_FROM = "resnet34_v19"     # continue from these saved weights (same architecture); None = start from ImageNet
-EPOCHS = 30                    # how many times the model sees all training photos
+MODEL_NAME = "resnet50"
+INIT_FROM = None               # continue from these saved weights (same architecture); None = start from ImageNet
+EPOCHS = 80                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
 LEARNING_RATE = 1e-4           # constant / cosine: learning rate for all layers (0.0001)
 LR_SCHEDULE = "constant"       # "onecycle": warm up to the max below, then fall (per batch); "cosine"; "constant"
@@ -55,6 +55,7 @@ CLASS_WEIGHT = 0.1             # how much the bottle-type error counts next to t
 HEAD_SIZES = [256, 64]         # hidden layers between pooling and the output; [] = directly -> 1
 DROPOUT = 0.3                  # share of hidden neurons switched off per training step
 RANGES = [(0, 250, "0-250 g"), (251, 520, "251-520 g"), (521, 100_000, "> 520 g")]
+USE_AMP = False                 # mixed precision: 16-bit computing on the GPU, about half the memory and faster
 NUM_WORKERS = 4                # CPU processes preparing photos in parallel (speed only); 0 if errors occur
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -111,25 +112,35 @@ def grams_loss_fn(preds, targets):
     return F.l1_loss(preds, targets)
 
 
+SCALER = torch.amp.GradScaler("cuda", enabled=USE_AMP and DEVICE == "cuda")
+
+
+def autocast():
+    """Mixed precision only on the GPU and only if USE_AMP."""
+    return torch.autocast(device_type="cuda", dtype=torch.float16, enabled=USE_AMP and DEVICE == "cuda")
+
+
 def train_one_epoch(model, loader, optimizer, batch_scheduler=None):
     """One pass over all training photos. Returns (average grams error, bottle accuracy or None)."""
     model.train()
     total_error, correct, count = 0.0, 0, 0
     for images, targets, bottles in loader:
         images, targets, bottles = images.to(DEVICE), targets.to(DEVICE), bottles.to(DEVICE)
-        if BOTTLES:
-            preds, scores = model.forward_both(images)          # 1. FORWARD: grams and bottle scores
-            preds = preds.squeeze(1)
-            grams_loss = grams_loss_fn(preds, targets)           # 2. LOSS: grams error ...
-            bottle_loss = F.cross_entropy(scores, bottles)       #    ... + bottle-type error
-            loss = grams_loss + CLASS_WEIGHT * bottle_loss
-            correct += (scores.argmax(1) == bottles).sum().item()
-        else:
-            preds = model(images).squeeze(1)
-            grams_loss = loss = grams_loss_fn(preds, targets)
+        with autocast():                                         # 16-bit where it is safe
+            if BOTTLES:
+                preds, scores = model.forward_both(images)      # 1. FORWARD: grams and bottle scores
+                preds = preds.squeeze(1).float()
+                grams_loss = grams_loss_fn(preds, targets)       # 2. LOSS: grams error ...
+                bottle_loss = F.cross_entropy(scores.float(), bottles)   # ... + bottle-type error
+                loss = grams_loss + CLASS_WEIGHT * bottle_loss
+                correct += (scores.argmax(1) == bottles).sum().item()
+            else:
+                preds = model(images).squeeze(1).float()
+                grams_loss = loss = grams_loss_fn(preds, targets)
         optimizer.zero_grad()
-        loss.backward()                             # 3. BACKWARD
-        optimizer.step()                            # 4. UPDATE
+        SCALER.scale(loss).backward()               # 3. BACKWARD (scaled, so small 16-bit numbers don't vanish)
+        SCALER.step(optimizer)                      # 4. UPDATE
+        SCALER.update()
         if batch_scheduler is not None:
             batch_scheduler.step()                  # onecycle: new learning rate after every batch
         total_error += (preds.detach() - targets).abs().sum().item()   # grams error (MAE), whatever the loss
@@ -143,9 +154,10 @@ def predict(model, loader):
     preds = []
     for images, *_ in loader:
         images = images.to(DEVICE)
-        p = model(images).squeeze(1)
-        if TTA:                                     # also predict the mirror image, take the average
-            p = (p + model(torch.flip(images, dims=[3])).squeeze(1)) / 2
+        with autocast():
+            p = model(images).squeeze(1).float()
+            if TTA:                                 # also predict the mirror image, take the average
+                p = (p + model(torch.flip(images, dims=[3])).squeeze(1).float()) / 2
         preds.append(p.cpu())
     return np.clip(torch.cat(preds).numpy() * SCALE, 0, None)   # water can't be negative
 
@@ -227,7 +239,8 @@ def main():
     print(f"Pooling: {f'{BANDS} horizontal bands' if BANDS else 'global'}")
     print(f"Head: {model.fc}")
     print(f"Bottle-type output: {BOTTLES} (weight {CLASS_WEIGHT})" if BOTTLES else "Bottle-type output: none")
-    print(f"Design: {DESIGN} | loss: {LOSS} | lr schedule: {LR_SCHEDULE} | validation flip TTA: {TTA}")
+    print(f"Design: {DESIGN} | loss: {LOSS} | lr schedule: {LR_SCHEDULE} | validation flip TTA: {TTA} | "
+          f"mixed precision: {USE_AMP and DEVICE == 'cuda'}")
     batch_scheduler = scheduler = None
     if LR_SCHEDULE == "onecycle":
         # two learning rates: small for the pretrained backbone, bigger for the new layers
@@ -290,7 +303,7 @@ def main():
         "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}", "bands": BANDS, "head": str(HEAD_SIZES), "dropout": DROPOUT,
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "lr_schedule": LR_SCHEDULE if LR_SCHEDULE != "onecycle" else f"onecycle {MAX_LR_BACKBONE}/{MAX_LR_HEAD}",
-        "design": DESIGN, "loss": LOSS, "tta": TTA, "init_from": INIT_FROM or "",
+        "design": DESIGN, "loss": LOSS, "tta": TTA, "init_from": INIT_FROM or "", "amp": USE_AMP,
         "augmentation": "flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter",
         "bottle_output": f"{len(BOTTLES)} classes, weight {CLASS_WEIGHT}" if BOTTLES else "none",
         "train_photos": len(train_df), "val_photos": len(val_df),
