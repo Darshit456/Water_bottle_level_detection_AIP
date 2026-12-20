@@ -41,10 +41,11 @@ train_transform = transforms.Compose([
     transforms.RandomRotation(degrees=8),                  # 3. small tilt
     transforms.RandomAffine(degrees=0, translate=(0.05, 0.08),
                             scale=(0.75, 1.05)),           # 4. bottle smaller/bigger, shifted (v16+)
-    transforms.ColorJitter(brightness=0.3, contrast=0.3,   # 5. other light/camera
+    transforms.RandomPerspective(distortion_scale=0.2, p=0.3),   # 5. seen from above/below/side (v23+)
+    transforms.ColorJitter(brightness=0.5, contrast=0.5,   # 6. other light/camera (v23+: 0.5; v1-v22: 0.3)
                            saturation=0.3, hue=0.05),
-    transforms.ToTensor(),                                 # 6. image -> numbers 0..1
-    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),     # 7. same scale as ImageNet
+    transforms.ToTensor(),                                 # 7. image -> numbers 0..1
+    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),     # 8. same scale as ImageNet
 ])
 
 # Test / validation: no random changes, so results are repeatable

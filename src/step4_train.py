@@ -33,7 +33,7 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet34_v22"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet34_v23"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet34"
 INIT_FROM = None               # continue from these saved weights (same architecture); None = start from ImageNet
@@ -304,7 +304,7 @@ def main():
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "lr_schedule": LR_SCHEDULE if LR_SCHEDULE != "onecycle" else f"onecycle {MAX_LR_BACKBONE}/{MAX_LR_HEAD}",
         "design": DESIGN, "loss": LOSS, "tta": TTA, "init_from": INIT_FROM or "", "amp": USE_AMP,
-        "augmentation": "flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter",
+        "augmentation": "flip, rot 8, affine t0.05/0.08 s0.75-1.05, perspective 0.2 p0.3, jitter b0.5 c0.5",
         "bottle_output": f"{len(BOTTLES)} classes, weight {CLASS_WEIGHT}" if BOTTLES else "none",
         "train_photos": len(train_df), "val_photos": len(val_df),
         "baseline_mae": round(baseline, 1), "best_epoch": best_epoch,
