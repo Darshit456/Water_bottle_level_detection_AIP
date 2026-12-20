@@ -14,7 +14,7 @@ from torchvision import transforms
 from config import CACHE_DIR
 
 # ---------- Settings ----------
-IMG_HEIGHT, IMG_WIDTH = 512, 384   # v1-v12: 384, 288  # portrait, same shape (3:4) as the photos
+IMG_HEIGHT, IMG_WIDTH = 768, 576   # v13-v21: 512, 384; v1-v12: 384, 288
 SCALE = 1000.0                     # targets = grams / 1000 -> numbers around 0..1
 
 # The pretrained ResNet learned on ImageNet photos normalised with these

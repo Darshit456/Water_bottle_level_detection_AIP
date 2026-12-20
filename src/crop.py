@@ -27,7 +27,7 @@ MARGIN_X = 0.10            # extra space left/right (10 % of box width)
 MARGIN_TOP = 0.25          # extra space on top (the clear neck is often missed)
 MARGIN_BOTTOM = 0.10       # extra space at the bottom
 ASPECT = 288 / 384         # width / height of the model input (3 : 4)
-CROP_SIZE = (384, 512)     # saved crop size (width, height), same 3 : 4 shape
+CROP_SIZE = (576, 768)    # saved crop size (width, height), same 3 : 4 shape
 
 _detector = None
 

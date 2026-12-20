@@ -33,9 +33,9 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet50_v21"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet34_v22"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
-MODEL_NAME = "resnet50"
+MODEL_NAME = "resnet34"
 INIT_FROM = None               # continue from these saved weights (same architecture); None = start from ImageNet
 EPOCHS = 80                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
@@ -55,7 +55,7 @@ CLASS_WEIGHT = 0.1             # how much the bottle-type error counts next to t
 HEAD_SIZES = [256, 64]         # hidden layers between pooling and the output; [] = directly -> 1
 DROPOUT = 0.3                  # share of hidden neurons switched off per training step
 RANGES = [(0, 250, "0-250 g"), (251, 520, "251-520 g"), (521, 100_000, "> 520 g")]
-USE_AMP = False                 # mixed precision: 16-bit computing on the GPU, about half the memory and faster
+USE_AMP = True                 # mixed precision: 16-bit computing on the GPU, about half the memory and faster
 NUM_WORKERS = 4                # CPU processes preparing photos in parallel (speed only); 0 if errors occur
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 

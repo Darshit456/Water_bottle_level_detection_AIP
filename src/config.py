@@ -16,13 +16,13 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 DATASETS = {
     "ours": {
         "photo_dir": Path(r"D:\AI_Project\Bottle_dataset"),
-        "crop_dir": Path(r"D:\AI_Project\Bottle_dataset_crops"),
+        "crop_dir": Path(r"D:\AI_Project\Bottle_dataset_crops768"),
         "bottle_names": {"Bottle_A": "A", "Bottle_B": "B", "Bottle_C": "C", "Bottle_D": "D"},
         "unit": "gm",
     },
     "other": {
         "photo_dir": Path(r"D:\photos"),
-        "crop_dir": Path(r"D:\AI_Project\other_dataset_crops"),
+        "crop_dir": Path(r"D:\AI_Project\other_dataset_crops768"),
         "bottle_names": {"labertaler_pet_1000ml": "A", "kondrauer_700ml": "B",
                          "fachingen_750ml": "C", "labertaler_glass_500ml": "D"},
         "unit": "ml",
@@ -35,7 +35,7 @@ ALL_LABELS_CSV = Path(r"D:\AI_Project\labels_all.csv")
 
 # Professor's validation set: folder with the photos and labels.txt, and its crops (step 7)
 VAL_DIR = Path(r"D:\AI_Project\validation")
-VAL_CROP_DIR = Path(r"D:\AI_Project\validation_crops")
+VAL_CROP_DIR = Path(r"D:\AI_Project\validation_crops768")
 
 # Outputs inside the project
 MODELS_DIR = PROJECT_DIR / "models"      # ignored by Git
