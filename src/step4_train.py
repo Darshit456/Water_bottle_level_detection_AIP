@@ -33,10 +33,11 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet34_v19"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet34_v20"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet34"
-EPOCHS = 50                    # how many times the model sees all training photos
+INIT_FROM = "resnet34_v19"     # continue from these saved weights (same architecture); None = start from ImageNet
+EPOCHS = 30                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
 LEARNING_RATE = 1e-4           # constant / cosine: learning rate for all layers (0.0001)
 LR_SCHEDULE = "constant"       # "onecycle": warm up to the max below, then fall (per batch); "cosine"; "constant"
@@ -220,6 +221,9 @@ def main():
     model = build_model(MODEL_NAME, HEAD_SIZES, DROPOUT, bands=BANDS, classes=len(BOTTLES),
                         design=DESIGN).to(DEVICE)
     save_model_info(RUN_NAME, MODEL_NAME, HEAD_SIZES, DROPOUT, BANDS, len(BOTTLES), DESIGN)
+    if INIT_FROM:
+        model.load_state_dict(torch.load(MODELS_DIR / f"{INIT_FROM}.pt", map_location=DEVICE))
+        print(f"Continuing from models/{INIT_FROM}.pt")
     print(f"Pooling: {f'{BANDS} horizontal bands' if BANDS else 'global'}")
     print(f"Head: {model.fc}")
     print(f"Bottle-type output: {BOTTLES} (weight {CLASS_WEIGHT})" if BOTTLES else "Bottle-type output: none")
@@ -286,7 +290,7 @@ def main():
         "image_size": f"{IMG_HEIGHT}x{IMG_WIDTH}", "bands": BANDS, "head": str(HEAD_SIZES), "dropout": DROPOUT,
         "epochs": EPOCHS, "batch_size": BATCH_SIZE, "learning_rate": LEARNING_RATE,
         "lr_schedule": LR_SCHEDULE if LR_SCHEDULE != "onecycle" else f"onecycle {MAX_LR_BACKBONE}/{MAX_LR_HEAD}",
-        "design": DESIGN, "loss": LOSS, "tta": TTA,
+        "design": DESIGN, "loss": LOSS, "tta": TTA, "init_from": INIT_FROM or "",
         "augmentation": "flip, rot 8, affine t0.05/0.08 s0.75-1.05, jitter",
         "bottle_output": f"{len(BOTTLES)} classes, weight {CLASS_WEIGHT}" if BOTTLES else "none",
         "train_photos": len(train_df), "val_photos": len(val_df),
