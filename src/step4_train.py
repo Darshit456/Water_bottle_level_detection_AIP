@@ -1,5 +1,5 @@
 """
-Step 4: Train the model (transfer learning with ResNet-18).
+Step 4: Train the model (transfer learning with a pretrained ResNet; MODEL_NAME below).
 
 Data setup (as required by the professor):
   TRAIN      : ALL photos of the datasets in DATA_SOURCES (names from config.DATASETS),
@@ -33,22 +33,22 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet18_v18"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet34_v19"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
-MODEL_NAME = "resnet18"
-EPOCHS = 25                    # how many times the model sees all training photos
+MODEL_NAME = "resnet34"
+EPOCHS = 50                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
 LEARNING_RATE = 1e-4           # constant / cosine: learning rate for all layers (0.0001)
-LR_SCHEDULE = "onecycle"       # "onecycle": warm up to the max below, then fall (per batch); "cosine"; "constant"
+LR_SCHEDULE = "constant"       # "onecycle": warm up to the max below, then fall (per batch); "cosine"; "constant"
 MAX_LR_BACKBONE = 3e-4         # onecycle only: peak learning rate of the pretrained backbone
 MAX_LR_HEAD = 1e-3             # onecycle only: peak learning rate of the new layers (bands, head)
 WEIGHT_DECAY = 1e-4            # AdamW weight decay (onecycle only; constant/cosine use the AdamW default)
-LOSS = "smoothl1"              # "l1" (v1-v17) or "smoothl1" (like L2 below 50 g, like L1 above)
-TTA = True                     # validation: average the prediction of each photo and its mirror image
+LOSS = "l1"                    # "l1" (v1-v17) or "smoothl1" (like L2 below 50 g, like L1 above)
+TTA = False                    # validation: average the prediction of each photo and its mirror image
 MIN_LR = 1e-6                  # smallest learning rate at the end (cosine only)
 SEED = 42                      # same seed -> (almost) same result every run
 BANDS = 8                      # 0 = global pooling (v1-v14); 8 = average per horizontal band (keeps the height)
-DESIGN = "partner"             # band head: "ours" (v15-v17) or "partner" (128-channel bands + global features + sigmoid)
+DESIGN = "ours"                # band head: "ours" (v15-v17) or "partner" (128-channel bands + global features + sigmoid)
 BOTTLES = []                   # bottle types for the second output; [] = grams only (v1-v16)
 CLASS_WEIGHT = 0.1             # how much the bottle-type error counts next to the grams error
 HEAD_SIZES = [256, 64]         # hidden layers between pooling and the output; [] = directly -> 1
