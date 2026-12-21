@@ -33,11 +33,11 @@ from data import IMG_HEIGHT, IMG_WIDTH, SCALE, eval_transform, train_transform
 from model import build_model, save_model_info
 
 # ---------- Settings (change these for new experiments) ----------
-RUN_NAME = "resnet34_v23"      # name for the saved model, plots and log (must be NEW)
+RUN_NAME = "resnet34_v24"      # name for the saved model, plots and log (must be NEW)
 DATA_SOURCES = ["ours", "other"]   # which datasets to train on (keys of config.DATASETS)
 MODEL_NAME = "resnet34"
 INIT_FROM = None               # continue from these saved weights (same architecture); None = start from ImageNet
-EPOCHS = 80                    # how many times the model sees all training photos
+EPOCHS = 100                    # how many times the model sees all training photos
 BATCH_SIZE = 16                # photos per weight update
 LEARNING_RATE = 1e-4           # constant / cosine: learning rate for all layers (0.0001)
 LR_SCHEDULE = "constant"       # "onecycle": warm up to the max below, then fall (per batch); "cosine"; "constant"
@@ -48,7 +48,7 @@ LOSS = "l1"                    # "l1" (v1-v17) or "smoothl1" (like L2 below 50 g
 TTA = False                    # validation: average the prediction of each photo and its mirror image
 MIN_LR = 1e-6                  # smallest learning rate at the end (cosine only)
 SEED = 42                      # same seed -> (almost) same result every run
-BANDS = 8                      # 0 = global pooling (v1-v14); 8 = average per horizontal band (keeps the height)
+BANDS = 12                      # 0 = global pooling (v1-v14); 8 = average per horizontal band (keeps the height)
 DESIGN = "ours"                # band head: "ours" (v15-v17) or "partner" (128-channel bands + global features + sigmoid)
 BOTTLES = []                   # bottle types for the second output; [] = grams only (v1-v16)
 CLASS_WEIGHT = 0.1             # how much the bottle-type error counts next to the grams error
