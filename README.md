@@ -19,9 +19,9 @@ This project was created as part of the **AI Project** course at OTH Amberg-Weid
 
 The professor provides a **validation set** (40 photos with the true water weight). The final grade uses a **new, hidden test set** from the professor. He allowed preprocessing and fine-tuning on the validation photos.
 
-**Best single model:** `resnet34_v22` (ResNet-34, our photos + a second dataset, crops and input **768 × 576**, 8-band pooling, zoom/shift augmentation) with **41.7 g MAE** on the professor's 40 photos (80 % better than always guessing the average), **92.5 %** within ±100 g, median 22.5 g, below 100 g only 25.7 g. Honest estimate (average of the last 10 epochs): **53.1 g**.
+**Best single model:** `resnet34_v24` (ResNet-34, our photos + a second dataset, crops and input **768 × 576**, **12-band pooling**, zoom/shift, perspective and strong light augmentation, 100 epochs) with **34.9 g MAE** on the professor's 40 photos (84 % better than always guessing the average), **92.5 %** within ±100 g, median 18.5 g, **below 100 g only 9.7 g**. Honest estimate (average of the last 10 epochs): **46.0 g**. Without the two hardest photos: **23.1 g**.
 
-**Best overall:** the **average of three models** (v20 ResNet-34 at 512, v21 ResNet-50 at 512, v22 ResNet-34 at 768): **37.9 g MAE, median 16.8 g**, 87.5 % within ±50 g. Without the two photos that fail in every model, **26.2 g**.
+**Best overall:** the **average of four models** (v21 ResNet-50 at 512, v22, v23, v24 ResNet-34 at 768): **33.6 g MAE, median 13.5 g**, 75 % within ±25 g, 87.5 % within ±50 g.
 
 ---
 
@@ -53,7 +53,9 @@ The professor provides a **validation set** (40 photos with the true water weigh
 | – | 🤝 Teammate's head + OneCycle + SmoothL1 + flip TTA | ✅ Tested (v18): most stable, not better |
 | – | 🧠 Deeper backbone: ResNet-34 (v19, v20), ResNet-50 (v21) | ✅ Done: ResNet-34 better, ResNet-50 same |
 | – | 🔍 Crops and input 768 × 576, mixed precision | ✅ Done (v22, best single model) |
-| – | 🤝 Ensemble of 3 models | ✅ Calculated: 37.9 g |
+| – | 🔄 Perspective + stronger light augmentation | ✅ Done (v23) |
+| – | 📏 12 bands at 768 × 576, 100 epochs | ✅ Done (v24, best single model) |
+| – | 🤝 Ensemble of 4 models | ✅ Calculated: 33.6 g, median 13.5 g |
 | – | 📸 Photos of the hard cases, fine-tuning on the professor's photos, EMA, test script | ⚪ Final steps |
 
 ---
@@ -195,7 +197,9 @@ Each experiment changes **one thing**, so we know what caused the difference.
 | v19 | v16 with **ResNet-34** | 5647 / – | 50 | 50 |
 | v20 | **v19 continued** for 30 more epochs | 5647 / – | 50 + 30 | 30 (80) |
 | v21 | v16 with **ResNet-50** | 5647 / – | 80 | 67 |
-| **v22** | ResNet-34, **crops and input 768 × 576**, mixed precision | 5647 / – | 80 | 56 |
+| v22 | ResNet-34, **crops and input 768 × 576**, mixed precision | 5647 / – | 80 | 56 |
+| v23 | v22 + **perspective** and **stronger light** augmentation | 5647 / – | 80 | 74 |
+| **v24** | v23 with **12 bands** | 5647 / – | 100 | 97 |
 
 > An earlier v4 run (before the last data round) was retrained under the same name; in the CSV logs the two v4 rows can be told apart by date and photo counts.
 
@@ -250,10 +254,13 @@ This set never changes, so all runs can be compared directly. Baseline = always 
 | v19 | 77.7 g | 58.2 g | 37.8 g | 58.9 g | 212.5 g | 72 % |
 | v20 | 52.8 g | 44.8 g | 36.0 g | 45.0 g | 212.5 g | 79 % |
 | v21 | 67.1 g | **36.7 g** | 31.1 g | 46.2 g | 212.5 g | 78 % |
-| **v22** | **40.0 g** | 43.6 g | 41.8 g | **41.7 g** | 212.5 g | **80 %** |
-| *Average v20 + v21 + v22* | *49.0 g* | *36.2 g* | ***26.7 g*** | ***37.9 g*** | *212.5 g* | ***82 %*** |
+| v22 | 40.0 g | 43.6 g | 41.8 g | 41.7 g | 212.5 g | 80 % |
+| v23 | **31.3 g** | 53.1 g | 32.5 g | 38.2 g | 212.5 g | 82 % |
+| **v24** | 33.8 g | 39.9 g | 31.4 g | **34.9 g** | 212.5 g | **84 %** |
+| *Average v20 + v21 + v22* | *49.0 g* | *36.2 g* | *26.7 g* | *37.9 g* | *212.5 g* | *82 %* |
+| *Average v21 + v22 + v23 + v24* | *39.2 g* | ***37.5 g*** | ***23.4 g*** | ***33.6 g*** | *212.5 g* | ***84 %*** |
 
-Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g, v11 95.7 g, v12 84.2 g, v13 69.8 g, v14 78.3 g, v15 76.3 g, v16 63.1 g, v17 76.6 g, v18 60.3 g, v19 65.3 g, v20 59.5 g, v21 58.4 g, **v22 53.1 g**.
+Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g, v11 95.7 g, v12 84.2 g, v13 69.8 g, v14 78.3 g, v15 76.3 g, v16 63.1 g, v17 76.6 g, v18 60.3 g, v19 65.3 g, v20 59.5 g, v21 58.4 g, v22 53.1 g, v23 50.7 g, **v24 46.0 g**.
 
 ### Accuracy and "is it still guessing?" (from `compare_runs.py`)
 
@@ -279,10 +286,13 @@ Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g,
 | v19 | 35 % | 67.5 % | 85 % | 62 g | 0.84 | 0.84 | 71 g |
 | v20 | **60 %** | 80 % | 90 % | 39 g | 0.90 | 0.88 | 36 g |
 | v21 | 57.5 % | **82.5 %** | 87.5 % | 52 g | 0.88 | 0.87 | 59 g |
-| **v22** | 55 % | 80 % | **92.5 %** | **26 g** | **0.92** | **0.90** | **35 g** |
+| v22 | 55 % | 80 % | 92.5 % | 26 g | 0.92 | 0.90 | 35 g |
+| v23 | 52.5 % | 82.5 % | 90 % | 32 g | **0.93** | **0.93** | **18 g** |
+| **v24** | 62.5 % | 85 % | **92.5 %** | **10 g** | **0.93** | **0.93** | 28 g |
 | *Average v20 + v21 + v22* | *65 %* | *87.5 %* | *87.5 %* | *37 g* | *0.91* | *0.88* | *43 g* |
+| *Average v21 + v22 + v23 + v24* | ***75 %*** | ***87.5 %*** | *90 %* | *27 g* | ***0.93*** | *0.90* | *35 g* |
 
-*v10–v22 R², slope and empty-bottle prediction calculated from the printed predictions; `compare_runs.py` gives the exact values.*
+*v10–v24 R², slope and empty-bottle prediction calculated from the printed predictions; `compare_runs.py` gives the exact values.*
 
 *R²: 1 = perfect, 0 = as good as always guessing the average. Slope: 1 = predictions follow the truth, below 1 = squeezed towards the middle.*
 
@@ -315,6 +325,10 @@ Honest estimate (average validation MAE of the last 10 epochs): v10 ≈ 118.6 g,
 - ❌ **Two photos fail in every model since v4:** 137 g with a plant behind the nearly empty bottle (v22: 373 g) and 368 g with the waterline exactly at the top edge of the label (v22: 126 g). They add about 12 g to the MAE; without them, the 3-model average is at 26.2 g. They need training photos of these situations, not a different model
 - ⚠️ **The duplicate check found 5 false "copies" in our own photos** when it was first run on all datasets (similar office scenes give similar 9 × 8 fingerprints; the weights did not match). The flags for our own photos were cleared, so v22 trains on the same 5,647 photos as before
 - 🔁 **Run-to-run variation is real:** an interrupted and a restarted v19 with identical settings differed by 5–15 g per epoch
+- ✅ **Perspective and stronger light augmentation (v23) fixed the backlit and unusual-pose photos:** 536 g in front of a window 87 → 2 g off, low camera angle 49 → 16 g, tilted bottle 67 → 26 g, and the 137 g photo with a plant behind the bottle 236 → 10 g off. Best epoch 38.2 g, honest 50.7 g (v22: 53.1 g)
+- ✅ **12 bands and 100 epochs (v24) gave the best single model:** 34.9 g, honest **46.0 g**, median 18.5 g, and near-empty bottles **below 100 g only 9.7 g** off (the 36 g photo with the large label: 5 g off). At 768 × 576 the feature map has 24 rows, so 12 bands keep 2 rows per band, like 8 bands at 512 × 384. The validation MAE flattened at about 46 g in the last 20 epochs
+- ⚠️ **Two photos remain:** 368 g with the waterline exactly at the label edge (v24: 89 g) and 137 g with a plant behind the bottle (v24: 376 g; v23 had it right at 127 g). That photo flips between models, a sign it sits on a "decision border" and needs more training examples of this kind. Without these two photos, v24 is at **23.1 g**
+- 🤝 **Average of four models** (v21–v24): **33.6 g, median 13.5 g**, 75 % within ±25 g. The four models were chosen in advance (all strong ones), not as the best of many tried combinations, which would be optimistic on 40 photos
 - ✅ **The YOLO crops are correct** for all 40 validation photos: the remaining errors come from what the photos show, not from cropping
 - ⚠️ With only 40 photos, MAE differences below ~10–20 g can be chance
 
@@ -439,7 +453,7 @@ Water_bottle_level_detection_AIP/
 The model keeps predicting **grams directly**. Ordered by expected gain:
 
 - 📸 **New photos of the hard cases**: near-empty bottles (0–150 g) in front of plants, windows and coloured light, waterlines at the top edge of a label, low camera angles. Added as one more entry in `DATASETS`
-- 🔁 **A second 768 × 576 model** (e.g. another seed) for the ensemble
+- 📸 **v25 = v24's settings + the new photos** of the hard cases; check above all the label-edge photo (368 g) and the plant photo (137 g)
 - 🎯 **Final step 1: fine-tuning on the professor's 40 photos** (allowed), with 5-fold cross-validation for an honest number, then on all 40
 - 📉 **Final step 2: EMA weight averaging** so the final model is stable
 - 🧪 **Final step 3: one-command test script** for the professor's test folder (YOLO crop, each model at its own input size, ensemble average, MAE if labels are given)
